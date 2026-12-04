@@ -57,7 +57,7 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Causa: `tests/test_cinema_schema_map.py` passava il programma JavaScript come argomento (`node -e`), oltre il limite Linux di 128 KB per argomento. Su macOS non si vedeva. Corretto passando il programma via stdin (`98d6a77`). Nessun cambio di logica.
 - Replay completo su Node 20 + Python 3.11: 2971 passati, 0 falliti, 186 saltati; ruff passa.
 
-## Step 6 – frontend `docker.yml` (repo `marco-m-netflix`, PUBBLICATO su `main` in `6c9a465`, run in corso)
+## Step 6 – frontend `docker.yml` (repo `marco-m-netflix`, PUBBLICATO su `main` in `6c9a465`, VERDE su GitHub, run `47449239964`; `ci` run `47449239966` verde)
 - Visibilità del repo frontend: **pubblico** (verificato via API). D6: nessun token necessario.
 - Divergenza dal piano: il backend **non** fa il checkout del frontend. Il workflow Docker del frontend controlla la propria immagine nel proprio repo. Così i due repo restano indipendenti e non serve un checkout incrociato.
 - Workflow: build con buildx e cache GHA (argomenti `VUE_APP_*` vuoti, nessun segreto), avvio del container, attesa di `/`, controllo di `/` e di una rotta SPA (200), container rimosso sempre.
