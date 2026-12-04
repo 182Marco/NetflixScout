@@ -222,6 +222,8 @@ def test_the_language_can_change_at_any_message_and_follows_only_the_latest(monk
     monkeypatch.setattr(
         app_module, "classify_query_domain", lambda q, history=None: {"is_cinema": True, "language": by_query[q], "block_reply": None}
     )
+    # Twelve messages reach the memory window, which compacts the history with a real OpenAI call: not what this test is about.
+    monkeypatch.setattr(app_module, "_compact_history", lambda history, runtime_config, client: history)
     recorder = _Recorder()
     app = {"config": app_module.build_runtime_config(), "orchestrator": recorder}
     history: list = []
