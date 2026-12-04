@@ -7,3 +7,6 @@
 pyyaml==6.0.3
 mwparserfromhell==0.7.2
 tiktoken==0.14.0
+
+# pipelines/wikipedia_series/phase0: lexical benchmark (TF-IDF)
+scikit-learn==1.9.1
