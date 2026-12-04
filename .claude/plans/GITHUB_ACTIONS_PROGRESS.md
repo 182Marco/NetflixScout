@@ -57,7 +57,13 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Causa: `tests/test_cinema_schema_map.py` passava il programma JavaScript come argomento (`node -e`), oltre il limite Linux di 128 KB per argomento. Su macOS non si vedeva. Corretto passando il programma via stdin (`98d6a77`). Nessun cambio di logica.
 - Replay completo su Node 20 + Python 3.11: 2971 passati, 0 falliti, 186 saltati; ruff passa.
 
-## Step 4 – frontend `ci.yml` (repo `marco-m-netflix`, PUBBLICATO su `main` in `eb7a037`, run in corso)
+## Step 5 – backend `ci-docker.yml` (PUBBLICATO su `main` in `350ae02`, run in corso)
+- Workflow: `.env` copiato da `.env.example` solo per `docker compose config -q`; build dell'immagine con buildx e cache GHA; controllo che nell'immagine non ci siano `.env` né cartelle dati; import delle dipendenze Python.
+- Decisione: nessun avvio del backend in CI. Senza Qdrant e dati, il backend rifiuta di partire per progetto (`web_api/main.py`), quindi `/health` o `/ready` non sono verificabili senza dati. Il controllo dell'immagine e della configurazione è quello che la CI può garantire senza dati.
+- Verifica locale: `compose config` ok con `.env` di esempio, fallisce senza `.env` (come previsto); build in 20 s; controllo immagine ok; **controllo negativo**: con un `.env` montato nell'immagine il gate fallisce (exit 1).
+- Punto di ripresa: esito del run `ci-docker` su GitHub; poi step 6 (frontend `docker.yml`, con checkout incrociato del repo frontend nel backend: decidere la visibilità, D6).
+
+## Step 4 – frontend `ci.yml` (repo `marco-m-netflix`, PUBBLICATO su `main` in `eb7a037`, VERDE su GitHub, run `47448385017`)
 - Commit frontend: `1fd4095` formattati i 4 scss e `.prettierignore` con i 3 documenti (decisione D4); `eb7a037` `.github/workflows/ci.yml` (Node 22 da `.nvmrc`, `npm ci`, lint, format check, build, `paths-ignore` per i documenti).
 - Verifica: replay in container `node:22-slim` pulito: install, lint, format:check e build tutti exit 0. Il lint su Node 22 passa (su Node 16 del Mac fallisce per il parser: non è un difetto del codice).
 - Scoperta: il nuovo `ci.yml` stesso non superava Prettier (virgolette): formattato.
