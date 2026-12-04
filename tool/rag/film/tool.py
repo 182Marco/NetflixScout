@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from turn import OUTCOME_EMPTY, OUTCOME_OK, TOOL_PARAM_TURN_ID, tool_outcome
+from turn import OUTCOME_EMPTY, OUTCOME_ERROR, OUTCOME_OK, TOOL_PARAM_TURN_ID, tool_outcome
 
 from .models import FilmIndexToolInput
 from .params import resolve_retrieval
@@ -43,7 +43,17 @@ class RagTool:
         # The planner's `k_finale` is applied to a copy of the config, clamped to the configured limits; unusable values never fail the turn.
         retrieval, overridden = resolve_retrieval(self.config.get("retrieval") or {}, arguments)
         arguments.pop(TOOL_PARAM_TURN_ID, None)
-        result = run_film_index(config={**self.config, "retrieval": retrieval}, query=payload.query, query_hint=hint)
+        try:
+            result = run_film_index(config={**self.config, "retrieval": retrieval}, query=payload.query, query_hint=hint)
+        except Exception as exc:  # noqa: BLE001  (Qdrant down or restarted, collection missing: an error the answer can state, the turn goes on)
+            # Nothing was ranked: no chunks, no trace, an `error` outcome the story and the answer can state.
+            return {
+                "query": payload.query,
+                "chunks": [],
+                "outcome": tool_outcome(OUTCOME_ERROR, "rag_unavailable"),
+                "metadata": {"collection": self.config.get("vectorstore", {}).get("collection"), "error": "rag_unavailable", "detail": type(exc).__name__},
+                "trace": [],
+            }
 
         chunks = [chunk.model_dump(mode="json") for chunk in result.chunks]
         # After the rerank `score` is the reranker's; the retrieval similarity (0-1) and the place in the wide K are kept apart.

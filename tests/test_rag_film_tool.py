@@ -70,3 +70,16 @@ def test_k_finale_is_clamped_and_unusable_values_are_ignored() -> None:
     assert resolve_retrieval(DEFAULTS, {"k_finale": 0})[0]["k_finale"] == 1
     for bad in ("tre", True, float("nan"), float("inf")):
         assert resolve_retrieval(DEFAULTS, {"k_finale": bad}) == ({"k_finale": 3}, {})
+
+
+def test_a_qdrant_failure_is_an_error_outcome_and_the_turn_goes_on(monkeypatch) -> None:
+    """Qdrant down or restarted mid-turn: the film tool reports an `error` outcome with no trace instead of raising (the
+    orchestrator would otherwise end the whole turn with a generic failure). Simulated: the retriever raises a connection error."""
+    def broken(*, config, query, query_hint=None):
+        raise ConnectionError("connection refused")
+
+    monkeypatch.setattr("tool.rag.film.tool.run_film_index", broken)
+    result = RagTool(config={"vectorstore": {"collection": "wikipedia_films_it_v3"}}).run(query="film con robot", params={}, conversation_history=[])
+    assert result["outcome"] == {"status": "error", "reason": "rag_unavailable"}
+    assert result["chunks"] == [] and result["trace"] == []
+    assert result["metadata"] == {"collection": "wikipedia_films_it_v3", "error": "rag_unavailable", "detail": "ConnectionError"}
