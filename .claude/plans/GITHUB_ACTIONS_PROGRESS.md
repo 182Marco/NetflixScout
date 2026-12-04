@@ -57,7 +57,14 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Causa: `tests/test_cinema_schema_map.py` passava il programma JavaScript come argomento (`node -e`), oltre il limite Linux di 128 KB per argomento. Su macOS non si vedeva. Corretto passando il programma via stdin (`98d6a77`). Nessun cambio di logica.
 - Replay completo su Node 20 + Python 3.11: 2971 passati, 0 falliti, 186 saltati; ruff passa.
 
-## Step 3 – `ci-lint.yml` + `ruff.toml` (PUBBLICATO su `main` in `98d6a77`)
+## Step 4 – frontend `ci.yml` (repo `marco-m-netflix`, PUBBLICATO su `main` in `eb7a037`, run in corso)
+- Commit frontend: `1fd4095` formattati i 4 scss e `.prettierignore` con i 3 documenti (decisione D4); `eb7a037` `.github/workflows/ci.yml` (Node 22 da `.nvmrc`, `npm ci`, lint, format check, build, `paths-ignore` per i documenti).
+- Verifica: replay in container `node:22-slim` pulito: install, lint, format:check e build tutti exit 0. Il lint su Node 22 passa (su Node 16 del Mac fallisce per il parser: non è un difetto del codice).
+- Scoperta: il nuovo `ci.yml` stesso non superava Prettier (virgolette): formattato.
+- Non ancora verificato: il run reale su GitHub.
+- Punto di ripresa: esito del run del frontend; poi step 5 (`ci-docker.yml` backend: compose config + build backend + `/health`).
+
+## Step 3 – `ci-lint.yml` + `ruff.toml` (PUBBLICATO su `main`, verde su GitHub in `98d6a77`)
 - Regole: solo `E9, F63, F7, F82` (errori reali). Scartati per il principio del progetto demo: F401 (76 import inutilizzati) e il formattatore (606 file da riformattare): sarebbero solo manutenzione cosmetica. Divergenza dal piano approvato, coerente con la regola data sul portfolio.
 - Versione ruff bloccata: `0.17.6`.
 - Verifica: `ruff check --no-cache .` passa sul repo; un errore vero (nome non definito) viene segnalato.
