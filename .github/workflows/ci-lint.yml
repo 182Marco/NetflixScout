@@ -1,0 +1,35 @@
+name: ci-lint
+
+# Python lint limited to real errors (see ruff.toml). No formatter gate: style is not a reason to change a demo project.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ruff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ruff
+        run: python -m pip install --disable-pip-version-check ruff==0.17.6
+
+      - name: Check for real errors
+        run: ruff check --no-cache .

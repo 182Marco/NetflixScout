@@ -1,0 +1,6 @@
+# Lint minimo: solo errori reali (sintassi, nomi non definiti, confronti e istruzioni non validi).
+# Nessuna regola di stile né di formattazione: NetflixScout è un progetto demo, la manutenzione cosmetica non serve.
+target-version = "py311"
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]
