@@ -40,6 +40,7 @@ CORS ammette `GET`, `POST`, `DELETE` e l'header `Content-Type`.
 | `GET /conversations/{id}` | stato della conversazione | `200 {"conversation_id", "busy", "turns_completed"}` |
 | `DELETE /conversations/{id}` | chiude la conversazione | `204` |
 | `GET /health` | verifica | `200 {"status": "ok"}` |
+| `GET /ready` | prontezza: Qdrant risponde e le collezioni abilitate hanno punti, il file SQLite abilitato si legge | `200 {"status": "ready", "dependencies"}`; `503 {"status": "not_ready", "dependencies"}` (uno stato per dipendenza, senza indirizzi né messaggi d'errore) |
 | `GET /settings` | definizione pubblica delle impostazioni utente (vedi `settings.md`) | `200 {"version", "fields"}` |
 
 Body di `POST …/messages`: `{"content": "testo"}` (non vuoto, al massimo `WEB_API_MAX_MESSAGE_CHARS`) e, facoltativo,

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from openai import OpenAI
 from preferences import Resolution, public_schema, resolve_preferences
 
@@ -18,6 +18,7 @@ from ..conversations.store import (
     delete_conversation,
     get_conversation,
 )
+from ..readiness import check as check_readiness
 from ..schemas.requests import MessageRequest
 from ..schemas.responses import ConversationCreated, ConversationInfo
 from ..settings import WebApiSettings
@@ -50,7 +51,16 @@ def _state(request: Request) -> WebApiState:
 
 @router.get("/health")
 def health() -> dict[str, str]:
+    """Liveness only: the process answers. It says nothing about the data; use `/ready` for that."""
     return {"status": "ok"}
+
+
+@router.get("/ready")
+def ready(request: Request) -> JSONResponse:
+    """Readiness: 200 only if every data dependency the configuration enables is usable (Qdrant collections with points,
+    the cinema SQLite file). 503 otherwise, with each dependency's state and no addresses (web_api/readiness.py)."""
+    ok, dependencies = check_readiness(_state(request).bot_app["config"])
+    return JSONResponse(status_code=200 if ok else 503, content={"status": "ready" if ok else "not_ready", "dependencies": dependencies})
 
 
 @router.get("/settings")
