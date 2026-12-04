@@ -8,7 +8,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from cinema_db.harness.build.build import Inputs
+from cinema_db.harness.build.sources import FILM_CATALOG
 
 
 def item(prop: str, qid: str, qualifiers: dict | None = None, rank: str = "normal") -> dict:
@@ -87,6 +90,9 @@ def film(film_id: str, qid: str | None, title: str, year: int | None, **extra) -
 
 
 def make_inputs(tmp: Path, *, awards_demo: bool = False) -> Inputs:
+    # The build hashes the real film catalogue for its provenance, so it cannot run without it (the file is gitignored).
+    if not FILM_CATALOG.is_file():
+        pytest.skip("needs pipelines/wikipedia_films/data/clean_v3/films.v3.jsonl (gitignored; rebuild it as in docs/REBUILD.md)")
     unit_usd, unit_other = "Q4917", "Q9999"
     entities = [
         entity("Q9001", "Film di prova", "Sample Film", {

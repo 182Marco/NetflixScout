@@ -5,6 +5,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/start_qdrant.sh"
 
@@ -58,6 +60,7 @@ def test_the_binary_is_found_in_the_repository_bin_folder_then_in_the_path(tmp_p
     assert done.returncode == 0 and "host=127.0.0.1" in done.stdout
 
 
+@pytest.mark.skipif(not (ROOT / "dbVettoriale/qdrant_openai/storage").is_dir(), reason="needs the real Qdrant storage (gitignored, not in a clone)")
 def test_it_listens_only_on_localhost_on_the_real_storage_and_outside_the_repository(tmp_path):
     result = run({"QDRANT_BIN": str(fake_binary(tmp_path))}, tmp_path)
     assert result.returncode == 0, result.stderr

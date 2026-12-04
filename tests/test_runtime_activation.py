@@ -26,6 +26,7 @@ def _key(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
 
 
+@pytest.mark.skipif(not CANDIDATE.is_file(), reason="needs the candidate 6 file (not versioned)")
 def test_without_any_variable_both_systems_are_on_and_the_old_tool_is_not_registered() -> None:
     built = runtime({})
     tools = set(built["orchestrator"].tools)

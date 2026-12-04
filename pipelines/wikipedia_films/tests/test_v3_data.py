@@ -1,8 +1,15 @@
+from pathlib import Path
+
+import pytest
+
 from pipelines.wikipedia_films.audit import build_v3 as B3
 from pipelines.wikipedia_films.audit import franchise as FR
 from pipelines.wikipedia_films.audit.reconcile_v3 import AFTERSHOCK, NOT_DETERMINABLE, reconcile_v3
 
+FILMS_V3 = Path(__file__).resolve().parents[1] / "data/clean_v3/films.v3.jsonl"  # gitignored: not in a clone
 
+
+@pytest.mark.skipif(not FILMS_V3.is_file(), reason="needs data/clean_v3/films.v3.jsonl (gitignored, rebuilt by the film pipeline)")
 def test_reconcile_v3_includes_aftershock_and_keeps_the_others_out():
     out = reconcile_v3()
     recs = {r["film_id"]: r for r in out["manifest"]["records"]}

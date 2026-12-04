@@ -8,8 +8,11 @@ from pathlib import Path
 
 import pytest
 
+from cinema_db.harness import candidate
+
 
 ROOT = Path(__file__).resolve().parents[1]
+CANDIDATE = ROOT / candidate.EXPECTED["path"]
 
 
 def import_main(env_extra: dict[str, str]) -> subprocess.CompletedProcess:
@@ -33,6 +36,7 @@ def _local_qdrant_has_both_collections() -> bool:
 
 
 @pytest.mark.skipif(not _local_qdrant_has_both_collections(), reason="needs the local Qdrant with the film collection (read only)")
+@pytest.mark.skipif(not CANDIDATE.is_file(), reason="the app starts with cinema_db on by default: needs the candidate 6 file")
 def test_qdrant_up_the_app_module_imports():
     result = import_main({"MOVIE_DB_UNUSED": "1"})
     assert result.returncode == 0, result.stderr[-500:]
