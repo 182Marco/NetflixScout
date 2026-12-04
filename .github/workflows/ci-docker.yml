@@ -1,0 +1,58 @@
+name: ci-docker
+
+# Builds the backend image and checks the compose file. No data, no secret: the image must not contain .env or any
+# data folder (checked below), and .env here is a copy of .env.example that only lets `docker compose config` run.
+# The full stack (Qdrant with its data) is not started here: the backend refuses to start without that data by design.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", ".claude/**", "docs/**"]
+  pull_request:
+    branches: [main]
+    paths-ignore: ["**/*.md", ".claude/**", "docs/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Create .env from the example (validation only, no secret)
+        run: cp .env.example .env
+
+      - name: Validate docker-compose.yml
+        run: docker compose -f docker-compose.yml config -q
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: netflixscout-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: The image has no .env and no data folder
+        run: |
+          docker run --rm --entrypoint sh netflixscout-backend:ci -c '
+            fail=0
+            for p in /app/.env /app/cinema_db/data /app/pipelines/wikipedia_films/data /app/pipelines/wikipedia_series/data /app/dbVettoriale /app/movie_db/data; do
+              if [ -e "$p" ]; then echo "must not be in the image: $p"; fail=1; fi
+            done
+            exit $fail'
+
+      - name: The image starts its Python dependencies
+        run: docker run --rm --entrypoint python netflixscout-backend:ci -c "import fastapi, qdrant_client, openai, sqlglot; print('dependencies ok')"
