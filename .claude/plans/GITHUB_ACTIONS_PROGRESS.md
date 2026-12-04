@@ -52,7 +52,13 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Prossimo passo: step 2, `ci-tests.yml` (Python 3.11, `pip install -r requirements.txt -r requirements-pipelines.txt pytest`, `pytest -m "not integration and not qdrant_server"`, `OPENAI_API_KEY=ci-dummy`, nessun segreto).
 - Decisioni ancora aperte: committare o no i file del piano; il tunnel Qdrant sul Mac.
 
-## Step 2 – `ci-tests.yml` (COMMITTATO IN LOCALE, NON PUBBLICATO – in attesa di decisione)
+## Step 3 – `ci-lint.yml` + `ruff.toml` (COMMITTATO `917c25a`, pubblicazione con il prossimo push)
+- Regole: solo `E9, F63, F7, F82` (errori reali). Scartati per il principio del progetto demo: F401 (76 import inutilizzati) e il formattatore (606 file da riformattare): sarebbero solo manutenzione cosmetica. Divergenza dal piano approvato, coerente con la regola data sul portfolio.
+- Versione ruff bloccata: `0.17.6`.
+- Verifica: `ruff check --no-cache .` passa sul repo; un errore vero (nome non definito) viene segnalato.
+- Punto di ripresa: verificare il run `ci-lint` su GitHub dopo il push; poi step 4 (frontend `ci.yml`, decisione D4).
+
+## Step 2 – `ci-tests.yml` (PUBBLICATO su `main` in `8630d53`; run GitHub `47445850045` in corso al momento del push)
 - Commit: `0df3447` piano e registro; `2bf0aff` tolleranza al warning di OpenBLAS nel controllo di avvio; `f822bed` `.github/workflows/ci-tests.yml`.
 - Workflow: `ubuntu-24.04`, Python 3.11, `pip install -r requirements.txt -r requirements-pipelines.txt pytest==9.2.0`, cache e prefetch del tokenizer `cl100k_base` (fuori dai test, la guardia blocca la rete), poi `pytest -m "not integration and not qdrant_server"` con `OPENAI_API_KEY=ci-dummy`. Permessi `contents: read`, nessun segreto, `concurrency` con cancel.
 - **Verifica**: passi del workflow ripetuti in container `python:3.11-slim` (Linux) pulito, con `git` installato e cache tokenizer vuota, su export di `HEAD`: **2965 passati, 0 falliti, 192 saltati, ~90 s di test** (più l'installazione).
