@@ -112,6 +112,10 @@
   .callout { border-left: 3px solid #cca700; background: #cca70012; padding: 10px 14px; border-radius: 0 4px 4px 0; }
   .callout ul { margin: 0; padding-left: 18px; }
   .callout li { margin: 3px 0; }
+  .cmdbox { position: relative; margin: 0 0 10px; }
+  .cmdbox .copy { position: absolute; top: 6px; right: 6px; font: 11px var(--mono); background: #1a1a1a; color: var(--muted); border: 1px solid #ffffff1f; border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+  .cmdbox .copy:hover { color: #fff; border-color: var(--accent); }
+  .cmdbox pre.cmd { padding-right: 76px; }
   pre.cmd { font: 12px/1.6 var(--mono); background: #0d0d0d; border: 1px solid #ffffff12; border-radius: 6px; padding: 10px 14px; overflow-x: auto; color: #9cdcfe; margin: 0; }
 
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
@@ -2243,14 +2247,42 @@ function open(path) {
   renderTabs();
   renderCrumbs(path);
   contentEl.innerHTML = path === START ? renderStart() : path ? renderNodePage(BY_PATH.get(path)) : renderOverview();
+  addCopyButtons(contentEl);
   contentEl.scrollTop = 0;
   if (path && path !== START) reveal(path); else treeEl.querySelectorAll(".row.active").forEach(r => r.classList.remove("active"));
-  document.getElementById("title").textContent = (path === START ? "Avvio servizi — " : path ? BY_PATH.get(path).name + " — " : "") + "NetflixScout — Mappa del progetto";
+  document.getElementById("title").textContent = (path === START ? "Docker e avvio locale — " : path ? BY_PATH.get(path).name + " — " : "") + "NetflixScout — Mappa del progetto";
 }
+
+/* pulsante Copia accanto a ogni blocco di comandi (pre.cmd) */
+function addCopyButtons(root) {
+  root.querySelectorAll("pre.cmd").forEach(pre => {
+    if (pre.parentElement.classList.contains("cmdbox")) return;
+    const box = document.createElement("div");
+    box.className = "cmdbox";
+    pre.replaceWith(box);
+    box.appendChild(pre);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "copy";
+    b.textContent = "Copia";
+    box.appendChild(b);
+  });
+}
+contentEl.addEventListener("click", async ev => {
+  const b = ev.target.closest(".cmdbox .copy");
+  if (!b) return;
+  try {
+    await navigator.clipboard.writeText(b.parentElement.querySelector("pre").textContent);
+    b.textContent = "Copiato ✓";
+  } catch (_) {
+    b.textContent = "Seleziona a mano";
+  }
+  setTimeout(() => (b.textContent = "Copia"), 1600);
+});
 
 function renderTabs() {
   tabsEl.innerHTML = state.tabs.map(p => {
-    if (p === START) return `<div class="tab${p === state.active ? " on" : ""}" data-tab="${p}" title="Avvio dei servizi"><span class="ico"><span style="color:#89d185">▶</span></span><span>Avvio servizi</span><span class="x" data-close="${p}">✕</span></div>`;
+    if (p === START) return `<div class="tab${p === state.active ? " on" : ""}" data-tab="${p}" title="Docker e avvio locale"><span class="ico"><span style="color:#89d185">▶</span></span><span>Docker e avvio locale</span><span class="x" data-close="${p}">✕</span></div>`;
     const n = p ? BY_PATH.get(p) : null;
     const ico = n ? (n.type === "dir" ? FOLDER_ICO : icon(n)) : `<span style="color:#3794ff">◈</span>`;
     const name = n ? n.name : "Panoramica";
@@ -2282,8 +2314,18 @@ tabsEl.addEventListener("auxclick", ev => {
 function renderStart() {
   const row = (k, v) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`;
   return `<div class="page">
-    <h1>▶ Avvio servizi</h1>
+    <h1>▶ Docker e avvio locale</h1>
     <p class="lead">Assistente da terminale e da web (server FastAPI/SSE) che risponde solo a domande di cinema (classificatore anti off-topic e anti jailbreak). Per consigliare film e serie usa due RAG su Qdrant (<code>rag_search</code>: 41.138 film; <code>series_rag_search</code>: 101.706 tra serie, stagioni, episodi e film TV, da Wikipedia italiana); per dati strutturati, classifiche e voti degli utenti legge un database SQLite locale in sola lettura (<code>cinema_sql</code>, con dentro tutto MovieLens 32M); per dati aggiornati chiama TMDb (<code>tmdb_search</code>), per i punteggi della critica OMDb (<code>omdb_search</code>), per le serie TVmaze (<code>tvmaze_search</code>), per le relazioni tra opere Wikidata (<code>wikidata_search</code>), per le informazioni enciclopediche Wikipedia a sezioni (<code>wikipedia_search</code>) e per interviste e making-of la YouTube Data API (<code>youtube_search</code>). Ogni tool vive in <code>tool/</code>; le pipeline che costruiscono gli indici stanno in <code>pipelines/</code>; <code>movie_db/</code> conserva i dati MovieLens come input della build di <code>cinema_db</code> (non è un tool).</p>
+    <h2>Due modi di avviare il progetto</h2>
+    <p>Sono indipendenti: scegline uno per sessione. Non tenere accesi insieme il Qdrant locale e quello Docker.</p>
+    <table class="items">
+      ${row("Cosa parte", "<b>Locale</b>: Qdrant e backend dagli script, frontend con <code>npm run serve</code> nel repository <code>marco-m-netflix</code>. <b>Docker</b>: Qdrant, backend e frontend in un solo <code>docker compose</code>")}
+      ${row("Porte sull'host", "<b>Locale</b>: Qdrant 6333, backend 8000, frontend 8080. <b>Docker</b>: Qdrant 6333, backend 8010, frontend 8080")}
+      ${row("Python e dipendenze", "<b>Locale</b>: <code>.venv</code> del repository. <b>Docker</b>: dentro l'immagine, il <code>.venv</code> non entra")}
+      ${row("Dati", "<b>Locale</b>: storage in <code>dbVettoriale/</code> e database in <code>cinema_db/data/</code>. <b>Docker</b>: storage nel volume <code>netflixscout_qdrant_storage</code>; database montato in sola lettura da <code>cinema_db/data/</code>")}
+      ${row("Segreti", "Entrambi leggono <code>.env</code> a runtime; nessuna immagine contiene <code>.env</code>")}
+      ${row("Quando usarli", "<b>Locale</b> per lavorare sul backend con riavvii rapidi. <b>Docker</b> per provare lo stack completo, uguale a come gira a casa")}
+    </table>
     <h2>Una volta sola: i tre alias</h2>
     <p>Aggiungili a <code>~/.zshrc</code> (cambia il percorso se il progetto è altrove) e lancia <code>source ~/.zshrc</code>.</p>
     <pre class="cmd">alias nf-qdrant='${ROOT_ABS}/scripts/start_qdrant.sh'
@@ -2324,12 +2366,71 @@ nf-status</pre>
     <table class="items">
       ${row("A cosa serve", "controllo in sola lettura: per ogni porta (6333, 8000, 8001, 8080) scrive <code>RUNNING</code> con nome e PID del processo, oppure <code>free</code>. Dopo <code>nf-stop</code> deve finire con <code>=&gt; all stopped</code>")}
     </table>
+    <h2>Locale · frontend</h2>
+    <table class="items">
+      ${row("Dove", "nel repository <code>marco-m-netflix</code> (accanto a questo)")}
+      ${row("Comando", "<code>nvm use</code> (Node 22 da <code>.nvmrc</code>), poi <code>npm run serve</code>")}
+      ${row("Pronto quando", "<code>http://localhost:8080</code> mostra il sito; la chat parla con <code>http://localhost:8000</code> (default di <code>VUE_APP_CHAT_API_URL</code>)")}
+    </table>
+    <pre class="cmd">cd ../marco-m-netflix && nvm use && npm run serve</pre>
+    <h2>Docker · stack completo (Qdrant, backend, frontend)</h2>
+    <table class="items">
+      ${row("Prerequisiti", "Docker attivo (Colima o Docker Desktop); <code>.env</code> in questo repository; il frontend in <code>../marco-m-netflix</code>")}
+      ${row("Primo avvio su una macchina nuova", "una tantum, con Qdrant locale spento: copia lo storage nel volume. Su questa macchina il volume è già pieno. Non cancellare mai il volume")}
+    </table>
+    <pre class="cmd">docker run --rm --user root -v netflixscout_qdrant_storage:/dst -v "$PWD/dbVettoriale/qdrant_openai/storage":/src:ro --entrypoint sh qdrant/qdrant:v1.20.0 -c 'cp -a /src/. /dst/ &amp;&amp; chown -R 1000:1000 /dst'</pre>
+    <table class="items">
+      ${row("Avvio", "ricostruisce le immagini cambiate e avvia i tre servizi in background. Ogni servizio ha un <code>healthcheck</code>")}
+    </table>
+    <pre class="cmd">docker compose up -d --build</pre>
+    <table class="items">
+      ${row("Stato", "Qdrant e backend devono risultare <b>healthy</b>, il frontend <b>Up</b>")}
+    </table>
+    <pre class="cmd">docker compose ps</pre>
+    <table class="items">
+      ${row("Log", "Ctrl+C esce dai log senza fermare il servizio. Sostituisci <code>backend</code> con <code>qdrant</code> o <code>frontend</code>")}
+    </table>
+    <pre class="cmd">docker compose logs -f backend</pre>
+    <table class="items">
+      ${row("Dopo modifiche al frontend o a <code>VUE_APP_*</code>", "serve una nuova build del solo frontend")}
+    </table>
+    <pre class="cmd">docker compose up -d --build frontend</pre>
+    <table class="items">
+      ${row("Dopo modifiche a <code>.env</code>", "il backend legge <code>.env</code> alla creazione del container: ricrealo")}
+    </table>
+    <pre class="cmd">docker compose up -d backend</pre>
+    <h2>Verifica (entrambe le modalità)</h2>
+    <table class="items">
+      ${row("Backend", "locale: <code>http://127.0.0.1:8000/health</code>; Docker: <code>http://localhost:8010/health</code>. Risposta attesa <code>{\"status\":\"ok\"}</code>")}
+      ${row("Qdrant", "<code>http://127.0.0.1:6333/collections</code> elenca <code>wikipedia_films_it_v3</code> e <code>wikipedia_series_it_v1</code>. Con Docker lo stato può restare <code>grey</code> invece di <code>green</code>: è un problema aperto, i dati sono integri")}
+      ${row("Frontend", "<code>http://localhost:8080</code> risponde 200 (in entrambe le modalità: è la stessa porta)")}
+    </table>
+    <pre class="cmd">curl -s http://127.0.0.1:8000/health      # locale
+curl -s http://localhost:8010/health     # Docker
+curl -s http://127.0.0.1:6333/collections
+curl -sI http://localhost:8080/ | head -1
+nf-status                                # locale: RUNNING o free per ogni porta</pre>
+    <h2>Arresto</h2>
+    <table class="items">
+      ${row("Locale", "<code>nf-stop</code> chiude Qdrant e backend; per il frontend con <code>npm run serve</code> usa Ctrl+C. Con <code>PORTS=\"6333 8000 8001 8080\" nf-stop</code> chiudi anche la porta 8080")}
+      ${row("Docker", "<code>docker compose stop</code> ferma i container e conserva tutto. <code>docker compose down</code> rimuove container e rete, il volume resta")}
+    </table>
+    <pre class="cmd">docker compose stop        # Docker: ferma, conserva tutto
+docker compose down        # Docker: rimuove container e rete, conserva il volume</pre>
+    <h2>Accorgimenti</h2>
+    <table class="items">
+      ${row("Un solo Qdrant sullo storage", "non avviare <code>nf-qdrant</code> e il servizio <code>qdrant</code> di Docker insieme: il secondo non parte (porta 6333 già occupata). Prima di passare da una modalità all'altra ferma quella attiva")}
+      ${row("Mai <code>docker compose down -v</code>", "l'opzione <code>-v</code> cancella il volume <code>netflixscout_qdrant_storage</code>: tutte le collezioni Qdrant spariscono e si ricostruiscono solo con il runbook dei dati (a pagamento)")}
+      ${row("<code>nf-stop</code> con Docker acceso", "su Colima le porte 6333, 8010 e 8080 sono inoltrate da un processo <code>ssh</code>. <code>nf-stop</code> chiude <i>qualunque</i> processo ascolti sulle porte 6333, 8000 e 8001, quindi anche quel forwarder: con lo stack Docker acceso <b>non usarlo</b>, usa <code>docker compose stop</code>")}
+      ${row("Porta 8080 condivisa", "il dev server locale e il container del frontend usano entrambi la 8080: tieni acceso uno solo, o cambia porta con <code>--port</code>")}
+      ${row("Un solo worker", "il backend ha una sola istanza (le conversazioni stanno in memoria): non scalarlo a più repliche")}
+    </table>
     <p class="none">Se un avvio dice «porta occupata» o Qdrant va in errore con <code>Can't init WAL</code>, il servizio è già acceso: controlla con <code>lsof -nP -iTCP -sTCP:LISTEN | grep -E ":(6333|8000|8001|8080)\b"</code> oppure lancia <code>nf-stop</code> e riparti. Per la chat da terminale usa <code>python app.py</code> al posto di <code>nf-backend</code>.</p>
   </div>`;
 }
 
 function renderCrumbs(path) {
-  if (path === START) { crumbsEl.innerHTML = `<a href="#">NetflixScout</a><span class="sep">›</span><span>Avvio servizi</span>`; return; }
+  if (path === START) { crumbsEl.innerHTML = `<a href="#">NetflixScout</a><span class="sep">›</span><span>Docker e avvio locale</span>`; return; }
   if (!path) { crumbsEl.innerHTML = `<a href="#">NetflixScout</a><span class="sep">›</span><span>Panoramica</span>`; return; }
   const parts = path.split("/");
   crumbsEl.innerHTML = `<a href="#">NetflixScout</a>` + parts.map((p, i) => {

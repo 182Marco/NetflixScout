@@ -62,6 +62,10 @@ docker compose ps                       # qdrant, backend and frontend must be h
 - The Qdrant storage lives in the named volume `netflixscout_qdrant_storage`. It was filled once by copying `dbVettoriale/qdrant_openai/storage` (4,4 GB). Stop any local Qdrant (`scripts/stop_services.sh`) before using it: only one server may own a storage.
 - The cinema database is mounted read-only from `cinema_db/data/cinema.v4.candidate6.sqlite3`.
 - Tests are not run inside the image: run them on the host with `.venv` (see «Tests and evaluations»).
+- Stop the stack with `docker compose stop` (keeps everything) or `docker compose down` (removes containers, keeps the volume). Never `docker compose down -v`: it deletes the Qdrant volume.
+- Do not run `scripts/stop_services.sh` (`nf-stop`) while the Docker stack is up: on Colima the ports 6333, 8010 and 8080 are forwarded by an `ssh` process, and `nf-stop` terminates whatever listens on 6333, 8000 and 8001.
+- Do not start `scripts/start_qdrant.sh` while the Docker `qdrant` service runs: both want port 6333, and the local one must not share the Docker storage.
+- The start-up commands for both modes, with copy buttons, are in `mappa.html`, tab «Docker e avvio locale».
 - The frontend's `VUE_APP_TMDB_API_KEY` is baked into the public JavaScript bundle at build time (the same happens on the static site).
 
 ## Prerequisites and setup
