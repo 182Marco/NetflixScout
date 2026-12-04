@@ -1,0 +1,68 @@
+# NetflixScout: Qdrant + backend API. Run from the repository root:
+#   docker compose up -d --build      (needs .env, which is read at run time and never copied into the image)
+#   docker compose ps                 (health of both services)
+#   docker compose logs -f backend
+#
+# Data is NOT in the images:
+# - qdrant_storage (named volume) holds the Qdrant collections. It is filled once from dbVettoriale/ (see
+#   .claude/plans/docker.md, step 3); a bind mount over sshfs (Colima default) is not safe for Qdrant.
+# - the cinema database is mounted read-only from cinema_db/data/.
+# Only ONE Qdrant may own a storage: stop any local server (scripts/stop_services.sh) before starting this one.
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    healthcheck:
+      # the image has bash but neither curl nor wget: a plain HTTP GET on /collections over /dev/tcp
+      # bash, not sh: /dev/tcp exists only in bash
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /collections HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  backend:
+    build: .
+    image: netflixscout-backend:dev
+    restart: unless-stopped
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # inside the compose network the vector store is the qdrant service, not 127.0.0.1
+      VECTORSTORE_QDRANT_URL: http://qdrant:6333
+      CINEMA_DB_PATH: /app/cinema_db/data/cinema.v4.candidate6.sqlite3
+      # origins allowed to call the API from a browser (the frontend is added in step 4)
+      WEB_API_CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173
+    volumes:
+      - ./cinema_db/data/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro
+    ports:
+      # host port is configurable: 8000 may be taken on the host (e.g. by a tunnel); inside the container it is always 8000
+      - "127.0.0.1:${BACKEND_PORT:-8010}:8000"
+
+  frontend:
+    # the frontend lives in its own repository, next to this one
+    build:
+      context: ../marco-m-netflix
+      args:
+        # read by the browser, so it is the address seen FROM THE HOST, not the compose network name
+        VUE_APP_CHAT_API_URL: http://localhost:${BACKEND_PORT:-8010}
+        VUE_APP_TMDB_BASE_URL: ${VUE_APP_TMDB_BASE_URL:-https://api.themoviedb.org/3}
+        # WARNING: build-time values end up in the public JavaScript bundle (as they already do on the static site)
+        VUE_APP_TMDB_API_KEY: ${VUE_APP_TMDB_API_KEY:-}
+    image: netflixscout-frontend:dev
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:80"
+
+volumes:
+  qdrant_storage:
