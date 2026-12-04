@@ -6,8 +6,10 @@ name: ci-tests
 on:
   push:
     branches: [main]
+    paths-ignore: ["**/*.md", ".claude/**", "docs/**"]
   pull_request:
     branches: [main]
+    paths-ignore: ["**/*.md", ".claude/**", "docs/**"]
 
 permissions:
   contents: read
