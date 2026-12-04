@@ -52,7 +52,12 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Prossimo passo: step 2, `ci-tests.yml` (Python 3.11, `pip install -r requirements.txt -r requirements-pipelines.txt pytest`, `pytest -m "not integration and not qdrant_server"`, `OPENAI_API_KEY=ci-dummy`, nessun segreto).
 - Decisioni ancora aperte: committare o no i file del piano; il tunnel Qdrant sul Mac.
 
-## Step 3 – `ci-lint.yml` + `ruff.toml` (COMMITTATO `917c25a`, pubblicazione con il prossimo push)
+## Step 2 – esito reale su GitHub (2026-12-05)
+- Primo run `47445850045` (commit `8630d53`): **FALLITO** nel solo passo dei test. Log non leggibile senza login; riprodotto in container `nikolaik/python-nodejs:python3.11-nodejs20` (il runner ha Node 20, il container locale no).
+- Causa: `tests/test_cinema_schema_map.py` passava il programma JavaScript come argomento (`node -e`), oltre il limite Linux di 128 KB per argomento. Su macOS non si vedeva. Corretto passando il programma via stdin (`98d6a77`). Nessun cambio di logica.
+- Replay completo su Node 20 + Python 3.11: 2971 passati, 0 falliti, 186 saltati; ruff passa.
+
+## Step 3 – `ci-lint.yml` + `ruff.toml` (PUBBLICATO su `main` in `98d6a77`)
 - Regole: solo `E9, F63, F7, F82` (errori reali). Scartati per il principio del progetto demo: F401 (76 import inutilizzati) e il formattatore (606 file da riformattare): sarebbero solo manutenzione cosmetica. Divergenza dal piano approvato, coerente con la regola data sul portfolio.
 - Versione ruff bloccata: `0.17.6`.
 - Verifica: `ruff check --no-cache .` passa sul repo; un errore vero (nome non definito) viene segnalato.
