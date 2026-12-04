@@ -57,6 +57,17 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Causa: `tests/test_cinema_schema_map.py` passava il programma JavaScript come argomento (`node -e`), oltre il limite Linux di 128 KB per argomento. Su macOS non si vedeva. Corretto passando il programma via stdin (`98d6a77`). Nessun cambio di logica.
 - Replay completo su Node 20 + Python 3.11: 2971 passati, 0 falliti, 186 saltati; ruff passa.
 
+## Step 7 – sicurezza backend (PUBBLICATO su `main` in `014d63a`, run in attesa: il limite dell'API anonima di GitHub era esaurito per i miei polling)
+- Workflow `ci-security.yml`: `pip-audit -r requirements.txt -r requirements-pipelines.txt` (**bloccante**) e gitleaks v8.21.2 sulla storia completa con `.gitleaks.toml` (**bloccante**). Schedule settimanale (lunedì 06:00 UTC).
+- `pip-audit` in locale: **nessuna vulnerabilità nota** nei requirements pinnati.
+- Gitleaks in locale: senza config trova 4 candidati, tutti in fixture di test. Verificati a mano senza stampare i valori: placeholder (contengono `test`/`fake`/`0123456789`; il JWT ha solo `alg` e `sub`). Esclusi per percorso (`tests/youtube_support.py`, `tests/test_youtube_auth.py`, `tests/tmdb_support.py`). Con la config: 303 commit, nessun leak. Confidenza alta, non assoluta: chi conosce le proprie chiavi può confrontarle.
+- Dependabot backend: pip, github-actions, docker, settimanale, max 3 PR per ecosistema.
+- **Divergenza**: Trivy non aggiunto. Il piano lo prevedeva come report, ma le vulnerabilità del base image cambiano ogni settimana: rumore senza azione per un progetto demo.
+
+## Step 8 – sicurezza frontend (repo `marco-m-netflix`, PUBBLICATO su `main` in `5c095c6`)
+- `security.yml`: `npm audit --omit=dev --audit-level=high` come **report non bloccante** (`continue-on-error`), decisione D5. Dependabot npm, github-actions e docker.
+- Stato reale della audit: 108 vulnerabilità nelle dipendenze di runtime dichiarate, 133 con quelle di sviluppo. Gran parte dalla toolchain di Vue CLI 5 (webpack, ws) e da `@vue/cli`, `npm`, `run`, `serve` messi per errore in `dependencies`. Il bundle è statico (nginx) e non le include. Raccomandazione (non eseguita, non necessaria al funzionamento): spostare quei quattro pacchetti fuori da `dependencies`.
+
 ## Step 6 – frontend `docker.yml` (repo `marco-m-netflix`, PUBBLICATO su `main` in `6c9a465`, VERDE su GitHub, run `47449239964`; `ci` run `47449239966` verde)
 - Visibilità del repo frontend: **pubblico** (verificato via API). D6: nessun token necessario.
 - Divergenza dal piano: il backend **non** fa il checkout del frontend. Il workflow Docker del frontend controlla la propria immagine nel proprio repo. Così i due repo restano indipendenti e non serve un checkout incrociato.
