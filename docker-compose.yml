@@ -39,7 +39,7 @@ services:
       # inside the compose network the vector store is the qdrant service, not 127.0.0.1
       VECTORSTORE_QDRANT_URL: http://qdrant:6333
       CINEMA_DB_PATH: /app/cinema_db/data/cinema.v4.candidate6.sqlite3
-      # origins allowed to call the API from a browser (the frontend is added in step 4)
+      # origins allowed to call the API from a browser (the frontend on the host port 8080)
       WEB_API_CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173
     volumes:
       - ./cinema_db/data/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro
@@ -63,6 +63,13 @@ services:
       - backend
     ports:
       - "127.0.0.1:8080:80"
+    healthcheck:
+      # busybox wget ships with the nginx alpine image; the site answers 200 on /
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
 volumes:
   qdrant_storage:
