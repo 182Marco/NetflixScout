@@ -22,9 +22,11 @@ def import_main(env_extra: dict[str, str]) -> subprocess.CompletedProcess:
 
 def test_server_down_stops_the_start_with_one_clear_line():
     result = import_main({"VECTORSTORE_QDRANT_URL": "http://127.0.0.1:1"})
+    # numpy's OpenBLAS can print a CPU-detection warning on some Linux machines before our line: not our output, so it is skipped.
+    lines = [line for line in result.stderr.strip().splitlines() if not line.startswith("OpenBLAS WARNING")]
     assert result.returncode != 0 and "Traceback" not in result.stderr
-    assert result.stderr.strip().startswith("Error: Cannot reach Qdrant at http://127.0.0.1:1")
-    assert len(result.stderr.strip().splitlines()) == 1
+    assert lines and lines[0].startswith("Error: Cannot reach Qdrant at http://127.0.0.1:1")
+    assert len(lines) == 1
 
 
 def _local_qdrant_has_both_collections() -> bool:
