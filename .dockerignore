@@ -1,0 +1,41 @@
+# Build context for the backend image. Data, secrets and local tooling never go into the image:
+# they reach the containers through volumes or env_file at run time (see .claude/plans/docker.md).
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# local environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+
+# version control
+.git/
+
+# data and artefacts (mounted as volumes, never baked in)
+dbVettoriale/
+cinema_db/data/
+movie_db/data/
+pipelines/*/data/
+logs/
+bin/
+dist/
+build/
+*.sqlite3
+*.sqlite3-*
+
+# offline pipelines and tests: not imported at run time (only the tests and data scripts use them)
+pipelines/
+tests/
+docs/
+mappa.html
+
+# local, Mac-only helper scripts are not needed in the image
+scripts/start_qdrant.sh
+scripts/stop_services.sh
+scripts/status_services.sh
