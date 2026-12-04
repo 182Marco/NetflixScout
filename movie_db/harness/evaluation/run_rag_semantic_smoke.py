@@ -293,6 +293,9 @@ def run_case(case: dict[str, Any], tools: dict[str, Any], recorder: Recorder, ci
     notes = (film_notes if case["kind"] == "film" else series_notes)(result)
     if case["kind"] == "film":
         attach_full_cast(case, items, cast_lookup)
+        # The film tool turns a stage exception into an `error` outcome (the answer can say so): keep the exception name for attribution.
+        if (result.get("outcome") or {}).get("status") == "error":
+            exception = exception or str((result.get("metadata") or {}).get("detail"))
     if case["kind"] == "series":
         status = (((result.get("metadata") or {}).get("series_rag") or {}))
         if status.get("status") == "error":
