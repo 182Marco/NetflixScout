@@ -57,6 +57,13 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Causa: `tests/test_cinema_schema_map.py` passava il programma JavaScript come argomento (`node -e`), oltre il limite Linux di 128 KB per argomento. Su macOS non si vedeva. Corretto passando il programma via stdin (`98d6a77`). Nessun cambio di logica.
 - Replay completo su Node 20 + Python 3.11: 2971 passati, 0 falliti, 186 saltati; ruff passa.
 
+## Step 6 – frontend `docker.yml` (repo `marco-m-netflix`, PUBBLICATO su `main` in `6c9a465`, run in corso)
+- Visibilità del repo frontend: **pubblico** (verificato via API). D6: nessun token necessario.
+- Divergenza dal piano: il backend **non** fa il checkout del frontend. Il workflow Docker del frontend controlla la propria immagine nel proprio repo. Così i due repo restano indipendenti e non serve un checkout incrociato.
+- Workflow: build con buildx e cache GHA (argomenti `VUE_APP_*` vuoti, nessun segreto), avvio del container, attesa di `/`, controllo di `/` e di una rotta SPA (200), container rimosso sempre.
+- Verifica locale: build ok (circa 80 s la prima volta), `/` 200, rotta SPA 200, titolo presente, nessun `.env` nell'immagine.
+- Punto di ripresa: esito del run; poi step 7 (sicurezza backend: `pip-audit`, gitleaks, Dependabot).
+
 ## Step 5 – backend `ci-docker.yml` (PUBBLICATO su `main` in `350ae02`, VERDE su GitHub, run `47448756397`)
 - Workflow: `.env` copiato da `.env.example` solo per `docker compose config -q`; build dell'immagine con buildx e cache GHA; controllo che nell'immagine non ci siano `.env` né cartelle dati; import delle dipendenze Python.
 - Decisione: nessun avvio del backend in CI. Senza Qdrant e dati, il backend rifiuta di partire per progetto (`web_api/main.py`), quindi `/health` o `/ready` non sono verificabili senza dati. Il controllo dell'immagine e della configurazione è quello che la CI può garantire senza dati.
