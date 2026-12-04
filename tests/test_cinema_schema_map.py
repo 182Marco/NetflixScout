@@ -148,7 +148,8 @@ for(const l of pair.values())l.forEach((e,i)=>{{e.idx=i;e.total=l.length}});
 const geom=model.edges.map(e=>edgePath(e,e.idx,e.total));
 console.log(JSON.stringify({{nodes:model.nodes.map(n=>({{name:n.name,kind:n.kind,group:n.group,x:n.x,y:n.y,w:n.w,h:n.h}})),edges:model.edges.map(e=>({{child:e.child,parent:e.parent,cols:e.cols,pcols:e.pcols,card:e.card,optional:e.optional,kind:e.kind,prov:!!e.prov}})),geom}}));
 """
-    proc = subprocess.run([NODE, "-e", program], capture_output=True, text=True, timeout=60)
+    # The program goes through stdin: as an argument it exceeds Linux's per-argument limit (about 128 KB) and fails there only.
+    proc = subprocess.run([NODE, "-"], input=program, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout)
 
