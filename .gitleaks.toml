@@ -1,0 +1,17 @@
+# gitleaks: default rules, plus an allowlist for the offline test fixtures.
+# Checked by hand: the three files hold placeholder credentials (values with "test", "fake" or "0123456789" in them, and a
+# JWT with only the `alg` and `sub` claims). Nothing there is sent anywhere: the tests use a fake transport.
+# Any other file is still scanned, and so is the whole git history.
+
+title = "NetflixScout gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "placeholder credentials in offline test fixtures"
+paths = [
+  '''tests/youtube_support\.py''',
+  '''tests/test_youtube_auth\.py''',
+  '''tests/tmdb_support\.py''',
+]

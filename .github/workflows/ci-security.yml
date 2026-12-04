@@ -1,0 +1,51 @@
+name: ci-security
+
+# Known vulnerabilities in the Python pins, and leaked secrets in the whole git history (see .gitleaks.toml).
+# Runs on push and pull request to main, and every Monday, so a new advisory shows up even without a change.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", ".claude/**", "docs/**"]
+  pull_request:
+    branches: [main]
+    paths-ignore: ["**/*.md", ".claude/**", "docs/**"]
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Audit the pinned dependencies
+        run: |
+          python -m pip install --disable-pip-version-check pip-audit
+          pip-audit -r requirements.txt -r requirements-pipelines.txt --progress-spinner off
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan the whole history
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" zricethezav/gitleaks:v8.21.2 detect --source /repo --config /repo/.gitleaks.toml --no-banner
