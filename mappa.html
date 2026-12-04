@@ -2227,30 +2227,47 @@ treeEl.addEventListener("keydown", ev => {
 /* ====================================================================== */
 /* Tab + routing                                                           */
 /* ====================================================================== */
-const START = "avvio-servizi";
-const state = { tabs: ["", START], active: "" };
+const state = { tab: "graph", active: "" };
 const tabsEl = document.getElementById("tabs");
 const crumbsEl = document.getElementById("crumbs");
 const contentEl = document.getElementById("content");
 
-function go(path) {
-  if (("#" + path) !== location.hash && !(path === "" && (location.hash === "" || location.hash === "#"))) {
-    location.hash = path;           // hashchange → open()
-  } else open(path);
+/* Hash: #graph · #links · #commands · #code · #code/<percorso> · #<percorso> (apre File e cartelle su quel file) */
+function route(raw) {
+  const h = decodeURIComponent(raw || "");
+  if (h === "" || h === "graph") return { tab: "graph", path: "" };
+  if (h === "links" || h === "commands") return { tab: h, path: "" };
+  if (h === "code") return { tab: "code", path: "" };
+  if (h.startsWith("code/")) { const p = h.slice(5); return { tab: "code", path: BY_PATH.has(p) ? p : "" }; }
+  if (BY_PATH.has(h)) return { tab: "code", path: h };
+  return { tab: "graph", path: "" };
 }
-addEventListener("hashchange", () => open(decodeURIComponent(location.hash.slice(1))));
+function go(target) {
+  // "" o "graph" → grafico; "code", "links", "commands" → la tab; un percorso → File e cartelle su quel file
+  let hash;
+  if (target === "" || target === "graph") hash = "#graph";
+  else if (TAB_IDS.has(target)) hash = "#" + target;
+  else hash = "#" + target;
+  if (location.hash !== hash) location.hash = hash; else open(hash.slice(1));
+}
+addEventListener("hashchange", () => open(location.hash.slice(1)));
 
-function open(path) {
-  if (path && path !== START && !BY_PATH.has(path)) path = "";
-  if (!state.tabs.includes(path)) state.tabs.push(path);
-  state.active = path;
+function open(raw) {
+  const r = route(raw);
+  state.tab = r.tab;
+  state.active = r.path;
   renderTabs();
-  renderCrumbs(path);
-  contentEl.innerHTML = path === START ? renderStart() : path ? renderNodePage(BY_PATH.get(path)) : renderOverview();
+  renderCrumbs(r);
+  const html = r.tab === "graph" ? renderOverview()
+    : r.tab === "links" ? renderLinks()
+    : r.tab === "commands" ? renderCommands()
+    : r.path ? renderNodePage(BY_PATH.get(r.path)) : renderCodeHome();
+  contentEl.innerHTML = html;
   addCopyButtons(contentEl);
   contentEl.scrollTop = 0;
-  if (path && path !== START) reveal(path); else treeEl.querySelectorAll(".row.active").forEach(r => r.classList.remove("active"));
-  document.getElementById("title").textContent = (path === START ? "Docker e avvio locale — " : path ? BY_PATH.get(path).name + " — " : "") + "NetflixScout — Mappa del progetto";
+  if (r.tab === "code" && r.path) reveal(r.path); else treeEl.querySelectorAll(".row.active").forEach(x => x.classList.remove("active"));
+  const tabLabel = TABS.find(t => t.id === r.tab).label;
+  document.getElementById("title").textContent = (r.path ? BY_PATH.get(r.path).name + " — " : tabLabel + " — ") + "NetflixScout — Mappa del progetto";
 }
 
 /* pulsante Copia accanto a ogni blocco di comandi (pre.cmd) */
@@ -2280,42 +2297,41 @@ contentEl.addEventListener("click", async ev => {
   setTimeout(() => (b.textContent = "Copia"), 1600);
 });
 
+const TABS = [
+  { id: "graph", label: "Grafico concettuale", icon: "◈", title: "Come funziona il progetto, in un colpo d'occhio" },
+  { id: "code", label: "File e cartelle", icon: "▣", title: "Cosa fa ogni file e cartella" },
+  { id: "links", label: "Link di avvio", icon: "↗", title: "Dove risponde ogni servizio" },
+  { id: "commands", label: "Comandi", icon: "▶", title: "Comandi da copiare" },
+];
+const TAB_IDS = new Set(TABS.map(t => t.id));
+
 function renderTabs() {
-  tabsEl.innerHTML = state.tabs.map(p => {
-    if (p === START) return `<div class="tab${p === state.active ? " on" : ""}" data-tab="${p}" title="Docker e avvio locale"><span class="ico"><span style="color:#89d185">▶</span></span><span>Docker e avvio locale</span><span class="x" data-close="${p}">✕</span></div>`;
-    const n = p ? BY_PATH.get(p) : null;
-    const ico = n ? (n.type === "dir" ? FOLDER_ICO : icon(n)) : `<span style="color:#3794ff">◈</span>`;
-    const name = n ? n.name : "Panoramica";
-    const cls = n && n.g ? ` style="color:var(--git-${n.g.toLowerCase()})"` : "";
-    return `<div class="tab${p === state.active ? " on" : ""}" data-tab="${p}" title="${p || "Grafico della struttura"}">` +
-      `<span class="ico">${ico}</span><span${cls}>${name}</span>` +
-      (p ? `<span class="x" data-close="${p}">✕</span>` : `<span class="x" style="visibility:hidden"></span>`) + `</div>`;
-  }).join("");
+  tabsEl.innerHTML = TABS.map(t =>
+    `<div class="tab${t.id === state.tab ? " on" : ""}" data-tab="${t.id}" title="${t.title}">` +
+    `<span class="ico">${t.icon}</span><span>${t.label}</span></div>`).join("");
   const on = tabsEl.querySelector(".tab.on");
   if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 tabsEl.addEventListener("click", ev => {
-  const close = ev.target.closest("[data-close]");
-  if (close) {
-    const p = close.dataset.close, i = state.tabs.indexOf(p);
-    state.tabs.splice(i, 1);
-    if (state.active === p) go(state.tabs[Math.max(0, i - 1)] || "");
-    else renderTabs();
-    return;
-  }
   const t = ev.target.closest(".tab");
-  if (t) go(t.dataset.tab);
-});
-tabsEl.addEventListener("auxclick", ev => {
-  const t = ev.target.closest(".tab");
-  if (ev.button === 1 && t && t.dataset.tab) t.querySelector("[data-close]").click();
+  if (!t) return;
+  if (t.dataset.tab === "code" && state.tab === "code" && state.active) go("code/" + state.active);
+  else go(t.dataset.tab);
 });
 
-function renderStart() {
+function renderCodeHome() {
+  return `<div class="page">
+    <h1>File e cartelle</h1>
+    <p class="lead">Clicca una cartella o un file nell'albero a sinistra per leggere cosa fa. Qui sotto le cartelle principali.</p>
+    <div class="cards">${TREE.children.map(c => `<a class="card" href="#${c.path}"><span class="ico">${c.type === "dir" ? FOLDER_ICO : icon(c)}</span><div><b>${c.name}${c.type === "dir" ? "/" : ""}</b><small>${strip(c.s || "")}</small></div></a>`).join("")}</div>
+  </div>`;
+}
+
+function renderLinks() {
   const row = (k, v) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`;
   return `<div class="page">
-    <h1>▶ Docker e avvio locale</h1>
-    <p class="lead">Assistente da terminale e da web (server FastAPI/SSE) che risponde solo a domande di cinema (classificatore anti off-topic e anti jailbreak). Per consigliare film e serie usa due RAG su Qdrant (<code>rag_search</code>: 41.138 film; <code>series_rag_search</code>: 101.706 tra serie, stagioni, episodi e film TV, da Wikipedia italiana); per dati strutturati, classifiche e voti degli utenti legge un database SQLite locale in sola lettura (<code>cinema_sql</code>, con dentro tutto MovieLens 32M); per dati aggiornati chiama TMDb (<code>tmdb_search</code>), per i punteggi della critica OMDb (<code>omdb_search</code>), per le serie TVmaze (<code>tvmaze_search</code>), per le relazioni tra opere Wikidata (<code>wikidata_search</code>), per le informazioni enciclopediche Wikipedia a sezioni (<code>wikipedia_search</code>) e per interviste e making-of la YouTube Data API (<code>youtube_search</code>). Ogni tool vive in <code>tool/</code>; le pipeline che costruiscono gli indici stanno in <code>pipelines/</code>; <code>movie_db/</code> conserva i dati MovieLens come input della build di <code>cinema_db</code> (non è un tool).</p>
+    <h1>Link di avvio</h1>
+    <p class="lead">Dove risponde ogni servizio, in locale e con Docker. Le due modalità sono indipendenti: scegline una per sessione.</p>
     <h2>Due modi di avviare il progetto</h2>
     <p>Sono indipendenti: scegline uno per sessione. Non tenere accesi insieme il Qdrant locale e quello Docker.</p>
     <table class="items">
@@ -2326,6 +2342,32 @@ function renderStart() {
       ${row("Segreti", "Entrambi leggono <code>.env</code> a runtime; nessuna immagine contiene <code>.env</code>")}
       ${row("Quando usarli", "<b>Locale</b> per lavorare sul backend con riavvii rapidi. <b>Docker</b> per provare lo stack completo, uguale a come gira a casa")}
     </table>
+    <h2>Dove risponde ogni servizio</h2>
+    <table class="items">
+      <tr><td><b>Qdrant</b></td><td><a href="http://127.0.0.1:6333/collections" target="_blank" rel="noopener"><code>http://127.0.0.1:6333/collections</code></a><br><small>locale e Docker (stessa porta)</small></td></tr>
+      <tr><td><b>Backend API</b></td><td>locale <a href="http://127.0.0.1:8000/health" target="_blank" rel="noopener"><code>http://127.0.0.1:8000/health</code></a><br>Docker <a href="http://localhost:8010/health" target="_blank" rel="noopener"><code>http://localhost:8010/health</code></a></td></tr>
+      <tr><td><b>Frontend</b></td><td>locale <a href="http://localhost:8080" target="_blank" rel="noopener"><code>http://localhost:8080</code></a> (<code>npm run serve</code>)<br>Docker <a href="http://localhost:8080" target="_blank" rel="noopener"><code>http://localhost:8080</code></a> (container)</td></tr>
+    </table>
+    <p class="none">I link si aprono solo se il servizio è acceso. Sulla stessa macchina, lo stack locale e quello Docker non possono usare la stessa porta.</p>
+    <h2>Verifica (entrambe le modalità)</h2>
+    <table class="items">
+      ${row("Backend", "locale: <code>http://127.0.0.1:8000/health</code>; Docker: <code>http://localhost:8010/health</code>. Risposta attesa <code>{\"status\":\"ok\"}</code>")}
+      ${row("Qdrant", "<code>http://127.0.0.1:6333/collections</code> elenca <code>wikipedia_films_it_v3</code> e <code>wikipedia_series_it_v1</code>. Entrambe devono risultare <code>green</code> (le ottimizzazioni sono finite). Se restano <code>grey</code> o <code>yellow</code> dopo un avvio, controlla la coda con <code>/collections/&lt;nome&gt;/optimizations</code>: vedi la sezione Accorgimenti dei Comandi")}
+      ${row("Frontend", "<code>http://localhost:8080</code> risponde 200 (in entrambe le modalità: è la stessa porta)")}
+    </table>
+    <pre class="cmd">curl -s http://127.0.0.1:8000/health      # locale
+curl -s http://localhost:8010/health     # Docker
+curl -s http://127.0.0.1:6333/collections
+curl -sI http://localhost:8080/ | head -1
+nf-status                                # locale: RUNNING o free per ogni porta</pre>
+  </div>`;
+}
+
+function renderCommands() {
+  const row = (k, v) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`;
+  return `<div class="page">
+    <h1>Comandi</h1>
+    <p class="lead">Ogni blocco ha il pulsante <b>Copia</b>. Gli alias si definiscono una volta sola; i comandi Docker si lanciano dalla radice del repository.</p>
     <h2>Una volta sola: i tre alias</h2>
     <p>Aggiungili a <code>~/.zshrc</code> (cambia il percorso se il progetto è altrove) e lancia <code>source ~/.zshrc</code>.</p>
     <pre class="cmd">alias nf-qdrant='${ROOT_ABS}/scripts/start_qdrant.sh'
@@ -2399,17 +2441,6 @@ nf-status</pre>
       ${row("Dopo modifiche a <code>.env</code>", "il backend legge <code>.env</code> alla creazione del container: ricrealo")}
     </table>
     <pre class="cmd">docker compose up -d backend</pre>
-    <h2>Verifica (entrambe le modalità)</h2>
-    <table class="items">
-      ${row("Backend", "locale: <code>http://127.0.0.1:8000/health</code>; Docker: <code>http://localhost:8010/health</code>. Risposta attesa <code>{\"status\":\"ok\"}</code>")}
-      ${row("Qdrant", "<code>http://127.0.0.1:6333/collections</code> elenca <code>wikipedia_films_it_v3</code> e <code>wikipedia_series_it_v1</code>. Con Docker lo stato può restare <code>grey</code> invece di <code>green</code>: è un problema aperto, i dati sono integri")}
-      ${row("Frontend", "<code>http://localhost:8080</code> risponde 200 (in entrambe le modalità: è la stessa porta)")}
-    </table>
-    <pre class="cmd">curl -s http://127.0.0.1:8000/health      # locale
-curl -s http://localhost:8010/health     # Docker
-curl -s http://127.0.0.1:6333/collections
-curl -sI http://localhost:8080/ | head -1
-nf-status                                # locale: RUNNING o free per ogni porta</pre>
     <h2>Arresto</h2>
     <table class="items">
       ${row("Locale", "<code>nf-stop</code> chiude Qdrant e backend; per il frontend con <code>npm run serve</code> usa Ctrl+C. Con <code>PORTS=\"6333 8000 8001 8080\" nf-stop</code> chiudi anche la porta 8080")}
@@ -2423,17 +2454,19 @@ docker compose down        # Docker: rimuove container e rete, conserva il volum
       ${row("Mai <code>docker compose down -v</code>", "l'opzione <code>-v</code> cancella il volume <code>netflixscout_qdrant_storage</code>: tutte le collezioni Qdrant spariscono e si ricostruiscono solo con il runbook dei dati (a pagamento)")}
       ${row("<code>nf-stop</code> con Docker acceso", "su Colima le porte 6333, 8010 e 8080 sono inoltrate da un processo <code>ssh</code>. <code>nf-stop</code> chiude <i>qualunque</i> processo ascolti sulle porte 6333, 8000 e 8001, quindi anche quel forwarder: con lo stack Docker acceso <b>non usarlo</b>, usa <code>docker compose stop</code>")}
       ${row("Porta 8080 condivisa", "il dev server locale e il container del frontend usano entrambi la 8080: tieni acceso uno solo, o cambia porta con <code>--port</code>")}
+      ${row("Qdrant non <code>green</code> dopo l'avvio", "guarda la coda delle ottimizzazioni (sola lettura): <code>queued_optimizations</code> e <code>running</code>. Una coda ferma senza operazioni in corso si svuota con un cambio di configurazione che non altera i dati (vedi <code>.claude/plans/docker.md</code>, passo 13). Fallo solo con una copia del volume a portata di mano")}
       ${row("Un solo worker", "il backend ha una sola istanza (le conversazioni stanno in memoria): non scalarlo a più repliche")}
     </table>
-    <p class="none">Se un avvio dice «porta occupata» o Qdrant va in errore con <code>Can't init WAL</code>, il servizio è già acceso: controlla con <code>lsof -nP -iTCP -sTCP:LISTEN | grep -E ":(6333|8000|8001|8080)\b"</code> oppure lancia <code>nf-stop</code> e riparti. Per la chat da terminale usa <code>python app.py</code> al posto di <code>nf-backend</code>.</p>
+    <p class="none">Se un avvio dice «porta occupata» o Qdrant va in errore con <code>Can't init WAL</code>, il servizio è già acceso: controlla con <code>lsof -nP -iTCP -sTCP:LISTEN | grep -E ":(6333|8000|8001|8080)\\b"</code> oppure lancia <code>nf-stop</code> e riparti. Per la chat da terminale usa <code>python app.py</code> al posto di <code>nf-backend</code>.</p>
   </div>`;
 }
 
-function renderCrumbs(path) {
-  if (path === START) { crumbsEl.innerHTML = `<a href="#">NetflixScout</a><span class="sep">›</span><span>Docker e avvio locale</span>`; return; }
-  if (!path) { crumbsEl.innerHTML = `<a href="#">NetflixScout</a><span class="sep">›</span><span>Panoramica</span>`; return; }
-  const parts = path.split("/");
-  crumbsEl.innerHTML = `<a href="#">NetflixScout</a>` + parts.map((p, i) => {
+function renderCrumbs(r) {
+  const label = TABS.find(t => t.id === r.tab).label;
+  if (r.tab !== "code") { crumbsEl.innerHTML = `<a href="#graph">NetflixScout</a><span class="sep">›</span><span>${label}</span>`; return; }
+  if (!r.path) { crumbsEl.innerHTML = `<a href="#graph">NetflixScout</a><span class="sep">›</span><a href="#code">${label}</a>`; return; }
+  const parts = r.path.split("/");
+  crumbsEl.innerHTML = `<a href="#graph">NetflixScout</a><span class="sep">›</span><a href="#code">${label}</a>` + parts.map((p, i) => {
     const sub = parts.slice(0, i + 1).join("/");
     return `<span class="sep">›</span>` + (i === parts.length - 1 ? `<span style="color:#ddd">${p}</span>` : `<a href="#${sub}">${p}</a>`);
   }).join("");
@@ -2756,7 +2789,7 @@ function renderOverview() {
   return `<div class="page" style="max-width:1120px">
     <h1><span style="color:#3794ff">◈</span>NetflixScout</h1>
     <div class="path">Mappa del progetto · grafico della struttura</div>
-    <p class="lead">Assistente da terminale e da web (server FastAPI/SSE) che consiglia film con una pipeline RAG sul CMU Movie Summary Corpus (Qdrant per la ricerca, Cohere per il rerank, OpenAI per classificazione, segnali, embedding e risposta) risponde a domande su voti e classifiche con un database SQLite read-only di MovieLens 32M e recupera dati aggiornati (cast, regia, streaming, trailer, trending, serie) dall'API di TMDb e video su un film (interviste a regista e cast, making-of, dietro le quinte, commenti degli autori) dalla YouTube Data API; per informazioni enciclopediche (biografie, storia e produzione di un film, antologie, confronti con l'opera d'origine) legge Wikipedia a sezioni. Ogni tool vive in <code>tool/</code>; il database MovieLens resta in <code>movie_db/</code>.</p>
+    <p class="lead">Assistente da terminale e da web (server FastAPI/SSE). Risponde solo a domande di cinema, con un classificatore che blocca il resto. Per consigliare film e serie usa due RAG su Qdrant (<code>rag_search</code>, dalla trama in italiano; <code>series_rag_search</code>); per voti, classifiche e dati strutturati legge un database SQLite in sola lettura (<code>cinema_sql</code>, con MovieLens dentro); per dati aggiornati chiama TMDb, OMDb, TVmaze, Wikidata e YouTube; per le informazioni enciclopediche legge Wikipedia a sezioni. Ogni tool vive in <code>tool/</code>; la costruzione dei dati sta in <code>pipelines/</code>, <code>cinema_db/</code> e <code>movie_db/</code>.</p>
     <p style="color:var(--muted)">Clicca un riquadro del grafico, oppure un file o una cartella nell'explorer a sinistra, per leggerne la spiegazione.</p>
     <div class="diagram" id="diagram">${renderDiagram()}</div>
     <div class="legend">
