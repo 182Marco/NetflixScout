@@ -69,7 +69,9 @@ services:
     image: netflixscout-frontend:dev
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        # started only once the backend's /ready answers 200: a running container is not a working backend
+        condition: service_healthy
     ports:
       - "127.0.0.1:8080:80"
     healthcheck:
