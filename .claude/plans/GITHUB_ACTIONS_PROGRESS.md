@@ -52,5 +52,13 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Prossimo passo: step 2, `ci-tests.yml` (Python 3.11, `pip install -r requirements.txt -r requirements-pipelines.txt pytest`, `pytest -m "not integration and not qdrant_server"`, `OPENAI_API_KEY=ci-dummy`, nessun segreto).
 - Decisioni ancora aperte: committare o no i file del piano; il tunnel Qdrant sul Mac.
 
-## Step 2–13
+## Step 2 – `ci-tests.yml` (COMMITTATO IN LOCALE, NON PUBBLICATO – in attesa di decisione)
+- Commit: `0df3447` piano e registro; `2bf0aff` tolleranza al warning di OpenBLAS nel controllo di avvio; `f822bed` `.github/workflows/ci-tests.yml`.
+- Workflow: `ubuntu-24.04`, Python 3.11, `pip install -r requirements.txt -r requirements-pipelines.txt pytest==9.2.0`, cache e prefetch del tokenizer `cl100k_base` (fuori dai test, la guardia blocca la rete), poi `pytest -m "not integration and not qdrant_server"` con `OPENAI_API_KEY=ci-dummy`. Permessi `contents: read`, nessun segreto, `concurrency` con cancel.
+- **Verifica**: passi del workflow ripetuti in container `python:3.11-slim` (Linux) pulito, con `git` installato e cache tokenizer vuota, su export di `HEAD`: **2965 passati, 0 falliti, 192 saltati, ~90 s di test** (più l'installazione).
+- Scoperte: (1) `tiktoken` scarica il file al primo uso: la guardia lo ha bloccato in CI, risolto con il prefetch (il Mac lo aveva in cache, per questo non si vedeva). (2) `test_no_chroma` richiede `git`: presente sul runner. (3) Su Linux lo stderr di numpy ha un avviso OpenBLAS prima del nostro messaggio: il test ora lo ignora, le altre asserzioni restano. (4) Un fallimento intermittente di `test_server_down_stops_the_start_with_one_clear_line` è comparso una volta in due suite complete, non riprodotto in 6 esecuzioni isolate: da osservare nelle prossime esecuzioni.
+- Non ancora verificato: l'esecuzione reale su GitHub Actions (serve un push).
+- **Punto di ripresa**: decidere come verificare su GitHub. Opzione A: push su `main` (la CI parte su main). Opzione B (consigliata dal piano): branch di prova più PR, per vedere il check verde senza toccare main. Poi step 3 (`ci-lint.yml` + ruff, D3).
+
+## Step 3–13
 - Stato: non iniziati.
