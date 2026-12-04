@@ -1921,6 +1921,24 @@ const TREE = D("NetflixScout", {}, [
     L: "cfg", s: "Cosa resta fuori da git: segreti, venv, dati locali, indici, cache.",
     d: `Esclude <code>.env*</code> (tranne <code>.env.example</code>), <code>.venv/</code>, <code>__pycache__/</code>, <code>dbVettoriale/*</code>, <code>movie_db/data/*</code> (tranne <code>.gitkeep</code>: CSV e DB MovieLens non si redistribuiscono), <code>cinema_db/data/</code>, <code>bin/</code> (il binario di Qdrant), <code>logs/</code> e i dati delle pipeline (<code>pipelines/*/data/</code>).`,
   }),
+  F("Dockerfile", {
+    L: "cfg", s: "Immagine del backend (Python 3.11, un worker, utente non root).",
+    d: `Installa <code>requirements.txt</code> con <code>constraints.docker.txt</code>, copia il codice (senza dati, <code>.env</code>, <code>pipelines/</code>, <code>tests/</code>, grazie a <code>.dockerignore</code>) e avvia <code>web_api.main:app</code> sulla porta 8000. Ha un <code>HEALTHCHECK</code> su <code>/health</code>.`,
+    cmd: "docker build -t netflixscout-backend:dev .",
+  }),
+  F("docker-compose.yml", {
+    L: "cfg", s: "Stack Docker: Qdrant, backend e frontend.",
+    d: `Tre servizi: <code>qdrant</code> (immagine ufficiale 1.20.0, storage nel volume <code>netflixscout_qdrant_storage</code>), <code>backend</code> (porta host <code>BACKEND_PORT</code>, default 8010; il database cinema è montato in sola lettura) e <code>frontend</code> (dal repository <code>marco-m-netflix</code>, porta 8080). I segreti arrivano da <code>.env</code> a runtime.`,
+    cmd: "docker compose up -d --build",
+  }),
+  F(".dockerignore", {
+    L: "cfg", s: "Cosa NON entra nel contesto di build dell'immagine.",
+    d: `Esclude <code>.env*</code>, <code>.venv/</code>, <code>.git/</code>, i dati (<code>dbVettoriale/</code>, <code>cinema_db/data/</code>, <code>movie_db/data/</code>, <code>pipelines/*/data/</code>), <code>pipelines/</code>, <code>tests/</code>, <code>docs/</code> e <code>bin/</code>.`,
+  }),
+  F("constraints.docker.txt", {
+    L: "cfg", s: "Versioni fissate solo per l'immagine Docker (pacchetti opentelemetry).",
+    d: `Blocca le versioni di <code>opentelemetry-*</code> a quelle del <code>.venv</code> dell'host: con la 1.46, uscita dopo, il telemetry di FastAPI 0.162 risponde 500 su ogni richiesta. <code>requirements.txt</code> non cambia.`,
+  }),
   F("AGENTS.md", {
     L: "cfg", s: "Guida per gli agenti IA: architettura, comandi, convenzioni, regole di ingaggio.",
     d: `Descrive l'architettura a runtime (classificatore, orchestratore multi-tool, i due RAG, <code>cinema_sql</code> con MovieLens dentro, i tool esterni, presenter, server web, impostazioni utente), la mappa del codice, i comandi (avvio dei servizi, test, valutazioni live con il loro costo) e le regole di ingaggio: test con mock, niente modifiche a <code>.env</code>, niente chiamate a pagamento o build distruttive senza permesso, stile dei commit. Il punto di ripresa sul database e sulla roadmap è <code>docs/cinema_db/NEXT_SESSION.md</code>; per ricostruire i dati da un clone pulito rinvia a <code>docs/REBUILD.md</code>.`,

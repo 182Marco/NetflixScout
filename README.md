@@ -48,6 +48,22 @@ Without aliases the same commands are `./scripts/start_qdrant.sh`, `./scripts/st
 - `nf-backend` lets the browser call the API from `localhost` and `127.0.0.1` on ports 8080, 8081 and 5173 (CORS); another origin: `WEB_API_CORS_ORIGINS="http://host:port,..." nf-backend` (it replaces the list, so repeat the ones you need). A "CORS error" with the backend running means the page origin is not in the list.
 - `nf-stop` stops ports 6333, 8000 and 8001; add the frontend with `PORTS="6333 8000 8001 8080" nf-stop`.
 
+## Docker (Qdrant + backend + frontend)
+
+The stack runs with Docker Compose (Docker Desktop, or Colima on macOS). Images contain code and dependencies only:
+data and secrets come from volumes and `.env` at run time.
+
+```bash
+docker compose up -d --build            # from the repository root; needs .env and the frontend repo in ../marco-m-netflix
+docker compose ps                       # qdrant, backend and frontend must be healthy/up
+```
+
+- Frontend: <http://localhost:8080>; backend: `http://localhost:8010` (host port `BACKEND_PORT`, default 8010).
+- The Qdrant storage lives in the named volume `netflixscout_qdrant_storage`. It was filled once by copying `dbVettoriale/qdrant_openai/storage` (4,4 GB). Stop any local Qdrant (`scripts/stop_services.sh`) before using it: only one server may own a storage.
+- The cinema database is mounted read-only from `cinema_db/data/cinema.v4.candidate6.sqlite3`.
+- Tests are not run inside the image: run them on the host with `.venv` (see «Tests and evaluations»).
+- The frontend's `VUE_APP_TMDB_API_KEY` is baked into the public JavaScript bundle at build time (the same happens on the static site).
+
 ## Prerequisites and setup
 
 Python 3.11, a virtual environment, and API keys in `.env` (copy `.env.example`):
