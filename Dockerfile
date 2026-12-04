@@ -1,6 +1,6 @@
 # Backend image (web API, one worker). No data and no secrets inside: the Qdrant storage, the cinema database
 # and .env are supplied at run time (docker-compose.yml, see .claude/plans/docker.md).
-FROM python:3.11-slim
+FROM python:3.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
