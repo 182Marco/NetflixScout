@@ -4,7 +4,7 @@
 -r requirements.txt
 
 # pipelines/wikipedia_films and pipelines/wikipedia_series: configuration, wikitext parsing, token counts for the embedding plan
-pyyaml==6.0.3
+pyyaml==6.0.4
 mwparserfromhell==0.7.2
 tiktoken==0.14.0
 
