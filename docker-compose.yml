@@ -46,6 +46,15 @@ services:
     ports:
       # host port is configurable: 8000 may be taken on the host (e.g. by a tunnel); inside the container it is always 8000
       - "127.0.0.1:${BACKEND_PORT:-8010}:8000"
+    healthcheck:
+      # /ready, not /health (which only says the process answers): healthy only when Qdrant is reachable with the
+      # enabled collections holding points, and the cinema SQLite file reads. urlopen raises on 503, so exit 1.
+      # start_period covers the load of the app at import (the collections are checked there, too).
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=8).status == 200 else 1)"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
 
   frontend:
     # the frontend lives in its own repository, next to this one

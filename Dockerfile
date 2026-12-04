@@ -21,8 +21,10 @@ USER netflixscout
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"
+# /ready, not /health: 200 only when Qdrant answers with the collections and the cinema file reads (web_api/readiness.py).
+# urlopen raises on 503, so an unready backend exits 1.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=8).status == 200 else 1)"
 
 # One worker only: the conversation history lives in process memory (web_api/conversations/store.py).
 CMD ["uvicorn", "web_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
