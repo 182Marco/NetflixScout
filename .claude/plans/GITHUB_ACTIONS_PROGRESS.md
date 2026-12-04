@@ -1,0 +1,56 @@
+# Registro di avanzamento – CI/CD GitHub Actions
+
+Piano: `.claude/plans/GITHUB_ACTIONS_IMPLEMENTATION_PLAN.md`.
+Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte raccomandate. D7 (verifica dello stile di `mappa.html`) esclusa dalla fase corrente.
+
+## Step 0 – Documenti
+- Stato: FATTO (2026-12-04).
+- File: piano copiato in `.claude/plans/GITHUB_ACTIONS_IMPLEMENTATION_PLAN.md`; questo registro.
+- Divergenze: nessuna.
+- Commit: nessuno (non richiesti).
+
+## Step 1 – Baseline in clone pulito (nessun commit)
+- Stato: FATTO (2026-12-04). Clone in `/private/tmp/claude-501/s/048668176159/scratchpad/baseline/NetflixScout`, venv `.venv` di prova.
+- Comando: `python -m pytest -q -m "not integration and not qdrant_server" -p no:cacheprovider -rfE` (Python 3.11.16).
+- Dipendenze necessarie: `requirements.txt`, `requirements-pipelines.txt`, `pytest`, `scikit-learn` (vedi divergenze).
+
+### Esiti
+| Commit testato | Passati | Falliti | Errori | Saltati | Durata |
+|---|---|---|---|---|---|
+| `831f135` (origin/main), chiave OpenAI assente | 2954 | 18 | 77 | 99 | 67 s |
+| `831f135` (origin/main), `OPENAI_API_KEY=ci-dummy` | 2966 | 6 | 77 | 99 | 65 s |
+| `0ad84a0` (HEAD locale), `OPENAI_API_KEY=ci-dummy` | 2974 | 7 | 77 | 99 | 65 s |
+
+### Cause (verificate dai log)
+- ~80 errori/fallimenti: dati gitignorati assenti (`pipelines/wikipedia_films/data/...`, `cinema_db/data/*`, `dbVettoriale/`, candidate 6). Attesi in clone pulito; vanno gestiti con `skipif` (D2).
+- 11 casi senza `OPENAI_API_KEY`: costruzione del client OpenAI all'import. Con chiave finta spariscono; nessun test ha fatto chiamate reali (tutti passano con la chiave finta, quindi nessuna rete è stata usata; da verificare con un controllo di rete nello step 2).
+- `test_start_qdrant_script`: `dbVettoriale/qdrant_openai/storage` assente (atteso).
+- `test_web_api_startup::test_qdrant_up_the_app_module_imports`: richiede Qdrant attivo (atteso in CI, da escludere o saltare).
+- `test_runtime_activation`, `test_cinema_build*`, `test_cinema_sql*`: candidate 6 assente (atteso).
+- **Regressione reale nel codice locale (non CI)**: `tests/test_rag_semantic_smoke.py::test_the_real_film_tool_reaches_the_recording_client_and_an_embedding_failure_is_attributed` passa su `831f135` e fallisce su `0ad84a0`. Causa probabile: commit `e132d21` (il tool RAG film restituisce un esito d'errore invece di propagare l'eccezione), test non aggiornato. Da correggere prima di qualunque PR.
+
+## Divergenze rilevate
+1. **Il remoto è indietro di 12 commit**: `origin/main` = `831f135`, HEAD locale = `0ad84a0` (12 commit locali non pubblicati, compreso `e132d21`). La CI vede solo ciò che è pushato: la baseline valida per il workflow è quella del remoto dopo il push.
+2. **Dipendenza non dichiarata**: `scikit-learn` è importata da `pipelines/wikipedia_series/phase0/bench_lexical.py` e non è in nessun requirements. Da dichiarare (in `requirements-pipelines.txt`) o da isolare (step 1b).
+3. **`requirements-pipelines.txt` necessario** per collezionare i test: il comando del piano lo ometteva. Da aggiungere ai workflow.
+4. **`OPENAI_API_KEY`**: i test richiedono una variabile presente anche se non chiamano il servizio. Nel workflow si usa `ci-dummy` (nessun segreto), da confermare con un controllo di rete.
+5. Il comando `timeout` non esiste su macOS: usare il timeout del tool o `gtimeout` localmente; in GitHub Actions (Linux) è disponibile.
+
+## Step 1b – Test sicuri offline e skip sui dati (FATTO, 2026-12-04)
+- Pubblicati su `origin/main`: `831f135..622c41d` (17 commit, nessun segreto nella scansione).
+- Commit: `cbb9282` guardia di rete nei test (`conftest.py` in radice: loopback consentito, ogni altro host blocca in `connect`/DNS); `1a6d293` mock della compattazione nel test lingua (era l'unica chiamata reale a OpenAI); `1bb1dae` il valutatore RAG registra il nome dell'eccezione anche quando il tool restituisce un esito d'errore; `816b3d3` skip solo sui test che leggono dati gitignorati; `622c41d` `scikit-learn==1.9.1` in `requirements-pipelines.txt`.
+- Regressione `e132d21`: non è un difetto dell'app. Il commit cambia il tool RAG film di proposito (errore → esito); il test era rimasto indietro. Corretto il valutatore, non il tool.
+- **Verifica nel clone pulito (commit 622c41d, senza `.env`, chiave finta `ci-dummy`, guardia attiva)**: 2974 passati, 0 falliti, 0 errori, 183 saltati. I 183 coincidono con i 99 saltati precedenti più i 77 errori e i 7 fallimenti di prima. Tutti i motivi di skip sono dati gitignorati o componenti opzionali (vedi sotto).
+- **Controllo di rete (prima della CI)**: con il plugin di audit, un solo test provava a uscire (`test_turn_language`, verso `api.openai.com`, 21 tentativi con retry). Ora è mockato. Con la guardia permanente, nessun test raggiunge l'esterno.
+- Motivi di skip (tutti dati assenti): `films.v3.jsonl` (68, skip in `make_inputs`), database cinema candidate 6 e v3 (non versionati), storage Qdrant reale, dump/embedding/audit locali, frontend e Node 22.
+- Sul Mac i file esistono (verificato: `films.v3.jsonl` 149 MB, candidate 6 presente), quindi lì i test girano davvero.
+- **Divergenza**: sul Mac `127.0.0.1:6333` è un tunnel `ssh` verso un Qdrant remoto. I test che leggono Qdrant parlano quindi con un server esterno (in sola lettura). In CI non c'è il tunnel e quei test saltano.
+- **Debito noto, non corretto**: `cinema_db/harness/build/sources.py` hasha il catalogo reale invece di quello passato in `Inputs`. Per questo la build non gira senza il file.
+- Piano di `.claude/plans/` e questo registro: non tracciati, non committati (da decidere).
+
+## Punto di ripresa
+- Prossimo passo: step 2, `ci-tests.yml` (Python 3.11, `pip install -r requirements.txt -r requirements-pipelines.txt pytest`, `pytest -m "not integration and not qdrant_server"`, `OPENAI_API_KEY=ci-dummy`, nessun segreto).
+- Decisioni ancora aperte: committare o no i file del piano; il tunnel Qdrant sul Mac.
+
+## Step 2–13
+- Stato: non iniziati.
