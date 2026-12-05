@@ -1,0 +1,134 @@
+name: cd-release
+
+# Builds the backend and frontend images for the Oracle VM (ARM), pushes them to GHCR with the commit tag, and deploys
+# them over SSH with scripts/deploy_remote.sh (healthcheck and rollback on the VM).
+#
+# OFF until the repository variable CD_ENABLED is 'true'. Runs after a green ci-tests on main, or by hand.
+# The deploy job waits for approval in the `production` environment (required reviewers, set in GitHub).
+#
+# Needed in GitHub before it can deploy:
+#   variables (repository): CD_ENABLED, DOMAIN, DEPLOY_HOST, DEPLOY_USER, VUE_APP_TMDB_BASE_URL, VUE_APP_TMDB_API_KEY
+#   secrets (environment production): DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS
+# VUE_APP_* values are read at build time and end up in the public JavaScript bundle: they are not secrets.
+
+on:
+  workflow_run:
+    workflows: [ci-tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-release
+  # a deploy in progress is never cancelled half way
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      vars.CD_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    # arm64 runner: the Oracle Always Free VM is Ampere (ARM), and this avoids emulating it
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the commit that ci-tests tested, not the head of main at the moment of the run
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - id: tag
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: echo "tag=sha-${SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the backend
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/182marco/netflixscout-backend:${{ steps.tag.outputs.tag }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - uses: actions/checkout@v4
+        with:
+          repository: 182Marco/marco-m-netflix
+          path: marco-m-netflix
+          persist-credentials: false
+
+      - name: Build and push the frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: marco-m-netflix
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/182marco/marco-m-netflix:${{ steps.tag.outputs.tag }}
+          build-args: |
+            VUE_APP_CHAT_API_URL=https://${{ vars.DOMAIN }}/api
+            VUE_APP_TMDB_BASE_URL=${{ vars.VUE_APP_TMDB_BASE_URL }}
+            VUE_APP_TMDB_API_KEY=${{ vars.VUE_APP_TMDB_API_KEY }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Prepare the SSH key and the host key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Copy the deploy files to the VM
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+        run: |
+          tar -cf - docker-compose.prod.yml deploy/Caddyfile scripts/deploy_remote.sh |
+            ssh -i ~/.ssh/deploy_key -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=yes \
+              "$DEPLOY_USER@$DEPLOY_HOST" \
+              "mkdir -p /srv/netflixscout/app && tar -xf - -C /srv/netflixscout/app"
+
+      - name: Deploy, check the site and roll back on failure
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DOMAIN: ${{ vars.DOMAIN }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "DOMAIN='$DOMAIN' bash /srv/netflixscout/app/scripts/deploy_remote.sh '$TAG'"
