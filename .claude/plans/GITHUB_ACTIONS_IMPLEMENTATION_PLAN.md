@@ -114,3 +114,47 @@ Ogni step ha la propria accettazione sopra. Dopo lo step 9: una PR di prova su c
 
 ## 9. Primo step
 Step 0 (documenti), poi step 1 (baseline in clone pulito), che sblocca D2.
+
+## 10. Pubblicazione su Oracle Always Free (aggiunta il 2026-12-05)
+
+Obiettivo: il backend, Qdrant e il frontend girano su una VM Oracle Always Free (Ampere ARM, Ubuntu 24.04, 2 OCPU, 12 GB RAM, circa 50 GB di disco), esposti in HTTPS su un dominio. GitHub Actions costruisce le immagini per ARM, le pubblica su GHCR e fa il deploy via SSH, con healthcheck e rollback sulla VM. La CD resta spenta (`CD_ENABLED`) fino al primo deploy manuale riuscito.
+
+Scelte fissate in questa fase (riconsiderabili):
+- **Un'unica VM** per Qdrant, backend, frontend e Caddy (certificati HTTPS automatici). Il frontend è servito dalla stessa VM: un solo dominio, `/api/*` va al backend con il prefisso tolto, il resto al frontend. Stessa origine: niente CORS in produzione.
+- **Immagini solo ARM** (`linux/arm64`), costruite su runner `ubuntu-24.04-arm` (il repo è pubblico, quindi gratis). Il frontend è compilato nel workflow del backend, con checkout pubblico di `marco-m-netflix`: nessun token.
+- **Dati fuori dalle immagini e fuori dal ciclo di deploy**: `/srv/netflixscout/qdrant_storage`, `/srv/netflixscout/data/cinema.v4.candidate6.sqlite3`, `/srv/netflixscout/.env`. Il deploy usa solo `up -d`; non fa mai `down` né rimuove volumi (testato con uno stub di `docker`).
+- **Tag unico** `sha-<12 caratteri>` per backend e frontend: il commit testato da `ci-tests`.
+- **Rollback**: il deploy scrive lo stato dell'ultimo deploy riuscito in `state/current.env`; se il nuovo tag non risponde entro il tempo previsto, torna a quello.
+- **Segreti**: `.env` e la chiave SSH di deploy solo sulla VM e nell'environment `production` di GitHub. Le variabili `VUE_APP_*` sono pubbliche (finiscono nel bundle), quindi sono variabili, non segreti.
+
+### Stato dei passi
+
+Legenda proprietario: **AGENTE** (lo faccio io nel repo o via SSH), **UTENTE** (azione che solo tu puoi fare: account, pagamenti, DNS, segreti, decisioni).
+
+| Passo | Proprietario | Stato | Note |
+|---|---|---|---|
+| A1 Artefatti di produzione | AGENTE | FATTO | `docker-compose.prod.yml`, `deploy/Caddyfile`, `scripts/deploy_remote.sh`, `scripts/oracle_bootstrap.sh` |
+| A2 Test offline del deploy e del compose | AGENTE | FATTO | `tests/test_deploy_script.py` (7), `tests/test_prod_compose.py` (6). Rollback provato rompendo lo script: il test fallisce, poi passa |
+| A3 Validazioni tecniche | AGENTE | FATTO | `docker compose config` con Docker reale, `caddy validate`, `actionlint` (exit 0 su tutti i workflow), `ruff` 0.17.6 |
+| A4 Workflow CD (spento) | AGENTE | FATTO | `.github/workflows/cd-release.yml`, attivo solo con `CD_ENABLED=true` |
+| O0 Account Oracle Cloud Free Tier | UTENTE | DA FARE | Serve una carta per la verifica. Scegli la home region con capacità Ampere (Milano o Francoforte) |
+| O1 Creare la VM | UTENTE | DA FARE | Compute → Create instance: shape `VM.Standard.A1.Flex` (2 OCPU, 12 GB), Ubuntu 24.04 aarch64, boot 50 GB, IP pubblica. Serve la **chiave SSH pubblica** (la generiamo insieme: la privata resta sul tuo Mac) |
+| O2 Regole di rete Oracle | UTENTE | DA FARE | Security List: TCP 22 solo dal tuo IP, TCP 80 e 443 da qualunque indirizzo |
+| O3 Dominio | UTENTE | DA FARE | Un record A verso l'IP della VM (dominio proprio o DuckDNS). Mi serve il nome |
+| O4 Preparazione della VM | AGENTE | IN ATTESA DI O1–O3 | Via SSH: `sudo bash scripts/oracle_bootstrap.sh` (Docker, swap, porte 80/443 nel firewall del sistema, cartelle) |
+| O5 Accesso alle immagini su GHCR | UTENTE | DA DECIDERE | Consiglio: rendere i pacchetti `netflixscout-backend` e `marco-m-netflix` pubblici (nessun segreto nelle immagini). Alternativa: un token di sola lettura sulla VM |
+| O6 Copia dei dati sulla VM | UTENTE + AGENTE | DA FARE | `.env`, database da 1,07 GB, storage Qdrant da 3,4 GB, con checksum. **Da chiarire**: qual è la copia autorevole dello storage Qdrant (il Qdrant che usi in locale è un tunnel SSH verso un altro host), perché va copiato con Qdrant fermo |
+| O7 Primo deploy manuale | AGENTE | DA FARE | `DOMAIN=… scripts/deploy_remote.sh <tag>` sulla VM; verifica di `https://DOMAIN/` e `https://DOMAIN/api/ready` |
+| C1 Variabili di repository | UTENTE | DA FARE | `DOMAIN`, `DEPLOY_HOST`, `DEPLOY_USER`, `VUE_APP_TMDB_BASE_URL`, `VUE_APP_TMDB_API_KEY`. `CD_ENABLED` resta `false` fino a O7 |
+| C2 Environment `production` | UTENTE | DA FARE | Segreti `DEPLOY_SSH_KEY` (una chiave dedicata al deploy, non la tua personale) e `DEPLOY_KNOWN_HOSTS` (verificare l'impronta del server prima di salvarla). Revisori richiesti: tu |
+| C3 Prima esecuzione della CD | AGENTE | DA FARE | Dopo O7 e C1–C2: `workflow_dispatch` con `CD_ENABLED=true`; poi il deploy automatico dopo ogni `ci-tests` verde su `main` |
+| C4 Prova del rollback | AGENTE | DA FARE | Un deploy con tag che non risponde: lo script deve tornare all'ultimo tag sano e il job deve fallire |
+| D1 Documentazione | AGENTE | DA FARE | README (sezione pubblicazione), tab CI/CD di `mappa.html` (deploy e rollback), riga in `AGENTS.md` |
+
+### Rischi specifici di questa fase
+
+- **ARM**: un pacchetto Python senza wheel per `aarch64` farebbe fallire la build (come è successo con numpy su Python 3.15). La prima build su runner ARM è la prova.
+- **Oracle e le porte**: le immagini Ubuntu di Oracle bloccano le porte nel firewall del sistema, oltre che nella Security List. Lo script di preparazione le apre entrambe.
+- **Capacità**: la VM Ampere può non essere disponibile nella regione scelta; in quel caso si riprova o si cambia regione (con l'account già creato non si cambia home region).
+- **Memoria**: non ho misurato la RAM di Qdrant con queste collezioni. Lo swap da 4 GB è una rete di sicurezza, non una stima.
+- **Un solo worker e cronologia in memoria**: il backend non va replicato. Ogni deploy che cambia l'immagine ricrea il container, e le conversazioni in corso si perdono (accettato per un progetto demo).
