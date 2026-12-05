@@ -12,6 +12,7 @@ Sezione «Fase Oracle» (la CI resta come descritta sotto):
 - **A1–A4 (agente, fatti)**: `docker-compose.prod.yml` (immagini GHCR pinnate, solo Caddy pubblica le porte, dati come percorsi su host), `deploy/Caddyfile` (HTTPS, `/api/*` al backend con prefisso tolto, il resto al frontend), `scripts/deploy_remote.sh` (deploy con `up -d`, healthcheck, rollback all'ultimo tag sano; mai `down` né volumi), `scripts/oracle_bootstrap.sh` (una tantum sulla VM: Docker, swap, porte 80/443 nel firewall del sistema, cartelle), `.github/workflows/cd-release.yml` (immagini ARM su runner `ubuntu-24.04-arm`, deploy via SSH nell'environment `production`, spento con `CD_ENABLED`).
 - **Verifiche**: 13 test nuovi offline (`test_deploy_script.py` 7, `test_prod_compose.py` 6), con una prova di regressione (rollback rotto → test rosso); `docker compose config` con Docker reale; `caddy validate` con l'immagine ufficiale; `actionlint` exit 0 su tutti i workflow; `ruff` 0.17.6 pulito.
 - **Divergenze dal piano**: nessun token per il checkout del frontend (il repo è pubblico); il frontend è costruito nel workflow del backend invece che in quello del frontend, così c'è un solo deploy e un solo tag.
+- **Esito CI su `e1f985a`**: `ci-tests`, `ci-lint`, `ci-docker`, `ci-security` verdi; `cd-release` saltato (CD spenta, come previsto).
 - **Restano aperti** (tutti dell'utente): O0–O3, O5 (visibilità dei pacchetti GHCR), O6 (quale copia dello storage Qdrant è autorevole), C1–C2 (variabili e segreti).
 
 ## Step 0 – Documenti
