@@ -57,6 +57,12 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Causa: `tests/test_cinema_schema_map.py` passava il programma JavaScript come argomento (`node -e`), oltre il limite Linux di 128 KB per argomento. Su macOS non si vedeva. Corretto passando il programma via stdin (`98d6a77`). Nessun cambio di logica.
 - Replay completo su Node 20 + Python 3.11: 2971 passati, 0 falliti, 186 saltati; ruff passa.
 
+## Step 9 – documentazione (PUBBLICATO: backend `38595cb`, frontend `69af9ea`)
+- Backend: `mappa.html` con quinto tab «CI/CD» (`renderCicd`, route `cicd`, nessun CSS nuovo, comandi in `pre.cmd` con «Copia»), voce `.github/` in `TREE`; sezione CI nel `README.md`; riga in `AGENTS.md`. Verifiche: JavaScript della mappa valido (`node --check`), `test_cinema_schema_map` 10 passati e 1 skip preesistente, `test_rebuild_docs` 31 passati.
+- Frontend: sezione CI nel `README.md`, Prettier ok.
+- Lo stile della mappa (D7) è quello inline esistente: nessuna skill estetica nel progetto.
+- Punto di ripresa: esiti dei run di sicurezza (step 7 e 8) da leggere via API quando il limite si resetta; poi step 8b (branch protection, manuale su GitHub) e CD (step 10–13, da attivare solo alla pubblicazione).
+
 ## Step 7 – sicurezza backend (PUBBLICATO su `main` in `014d63a`, run in attesa: il limite dell'API anonima di GitHub era esaurito per i miei polling)
 - Workflow `ci-security.yml`: `pip-audit -r requirements.txt -r requirements-pipelines.txt` (**bloccante**) e gitleaks v8.21.2 sulla storia completa con `.gitleaks.toml` (**bloccante**). Schedule settimanale (lunedì 06:00 UTC).
 - `pip-audit` in locale: **nessuna vulnerabilità nota** nei requirements pinnati.
