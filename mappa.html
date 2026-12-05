@@ -1167,6 +1167,17 @@ const TREE = D("NetflixScout", {}, [
     ]),
   ]),
 
+  D(".github", {
+    L: "cfg",
+    s: `Workflow di GitHub Actions (CI).`,
+    d: `Contiene i workflow \`ci-*.yml\`, \`ci-docker.yml\` e \`dependabot.yml\`: test, lint, immagine Docker e controlli di sicurezza.`,
+  }, [
+    D("workflows", {
+      L: "cfg",
+      s: `Workflow che girano su ogni push e pull request verso \`main\`.`,
+    }, []),
+  ]),
+
   D(".claude", {
     L: "cfg",
     s: `Configurazione di Claude Code per il progetto.`,
@@ -2236,7 +2247,7 @@ const contentEl = document.getElementById("content");
 function route(raw) {
   const h = decodeURIComponent(raw || "");
   if (h === "" || h === "graph") return { tab: "graph", path: "" };
-  if (h === "links" || h === "commands") return { tab: h, path: "" };
+  if (h === "links" || h === "commands" || h === "cicd") return { tab: h, path: "" };
   if (h === "code") return { tab: "code", path: "" };
   if (h.startsWith("code/")) { const p = h.slice(5); return { tab: "code", path: BY_PATH.has(p) ? p : "" }; }
   if (BY_PATH.has(h)) return { tab: "code", path: h };
@@ -2261,6 +2272,7 @@ function open(raw) {
   const html = r.tab === "graph" ? renderOverview()
     : r.tab === "links" ? renderLinks()
     : r.tab === "commands" ? renderCommands()
+    : r.tab === "cicd" ? renderCicd()
     : r.path ? renderNodePage(BY_PATH.get(r.path)) : renderCodeHome();
   contentEl.innerHTML = html;
   addCopyButtons(contentEl);
@@ -2302,6 +2314,7 @@ const TABS = [
   { id: "code", label: "File e cartelle", icon: "▣", title: "Cosa fa ogni file e cartella" },
   { id: "links", label: "Link di avvio", icon: "↗", title: "Dove risponde ogni servizio" },
   { id: "commands", label: "Comandi", icon: "▶", title: "Comandi da copiare" },
+  { id: "cicd", label: "CI/CD", icon: "⟳", title: "Controlli automatici su GitHub Actions" },
 ];
 const TAB_IDS = new Set(TABS.map(t => t.id));
 
@@ -2458,6 +2471,49 @@ docker compose down        # Docker: rimuove container e rete, conserva il volum
       ${row("Un solo worker", "il backend ha una sola istanza (le conversazioni stanno in memoria): non scalarlo a più repliche")}
     </table>
     <p class="none">Se un avvio dice «porta occupata» o Qdrant va in errore con <code>Can't init WAL</code>, il servizio è già acceso: controlla con <code>lsof -nP -iTCP -sTCP:LISTEN | grep -E ":(6333|8000|8001|8080)\\b"</code> oppure lancia <code>nf-stop</code> e riparti. Per la chat da terminale usa <code>python app.py</code> al posto di <code>nf-backend</code>.</p>
+  </div>`;
+}
+
+function renderCicd() {
+  const row = (k, v) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`;
+  return `<div class="page">
+    <h1>CI/CD</h1>
+    <p class="lead">Controlli automatici su GitHub Actions. La parte di integrazione continua (CI) è attiva; la distribuzione (CD) è ancora da attivare.</p>
+    <h2>Backend · <code>182Marco/NetflixScout</code></h2>
+    <table class="items">
+      ${row("<code>ci-tests.yml</code>", "suite offline (<code>pytest</code> senza <code>integration</code> e <code>qdrant_server</code>), con controllo di rete bloccato da <code>conftest.py</code>")}
+      ${row("<code>ci-lint.yml</code>", "<code>ruff</code> sui soli errori reali (<code>ruff.toml</code>)")}
+      ${row("<code>ci-docker.yml</code>", "validazione di <code>docker-compose.yml</code>, build dell'immagine e controllo che non contenga <code>.env</code> né dati")}
+      ${row("<code>ci-security.yml</code>", "<code>pip-audit</code> sui requirements e <code>gitleaks</code> sull'intera storia (<code>.gitleaks.toml</code>); ogni lunedì")}
+      ${row("<code>dependabot.yml</code>", "aggiornamenti settimanali di pip, GitHub Actions e Docker")}
+    </table>
+    <h2>Frontend · <code>182Marco/marco-m-netflix</code></h2>
+    <table class="items">
+      ${row("<code>ci.yml</code>", "<code>npm run lint</code>, <code>format:check</code> e <code>build</code> su Node 22 (da <code>.nvmrc</code>)")}
+      ${row("<code>docker.yml</code>", "build dell'immagine nginx e controllo che serva <code>/</code> e le rotte dell'app")}
+      ${row("<code>security.yml</code>", "<code>npm audit</code> sulle dipendenze di runtime, solo come report: non blocca")}
+      ${row("<code>dependabot.yml</code>", "aggiornamenti settimanali di npm, GitHub Actions e Docker")}
+    </table>
+    <h2>Regole che valgono per tutti i workflow</h2>
+    <table class="items">
+      ${row("Segreti", "nessun segreto nei workflow: la CI non chiama OpenAI, TMDb, YouTube, Wikipedia, OMDb, TVmaze né Wikidata, e i test non fanno rete")}
+      ${row("Dati", "il backend non riceve dati nell'immagine: <code>.env</code>, database e storage Qdrant restano sul computer o sul server")}
+      ${row("Permessi", "<code>contents: read</code> di default; checkout senza credenziali persistenti")}
+      ${row("Stesso commit", "ogni esecuzione è annullata se arriva un commit più recente sullo stesso ramo")}
+    </table>
+    <h2>Verifica locale (gli stessi controlli della CI)</h2>
+    <pre class="cmd"># Backend: test offline
+python -m pytest -q -m "not integration and not qdrant_server" -p no:cacheprovider
+
+# Backend: lint
+pip install ruff==0.17.6 && ruff check --no-cache .
+
+# Frontend: lint, formattazione e build (Node 22)
+npm ci && npm run lint && npm run format:check && npm run build</pre>
+    <h2>Da fare prima della distribuzione</h2>
+    <table class="items">
+      ${row("Stato", "distribuzione (CD) non attiva: manca un server, un registro immagini e un ambiente protetto per il deploy. Quando sarà attiva, il deploy userà tag immutabili e avrà un passo di rollback")}
+    </table>
   </div>`;
 }
 

@@ -348,6 +348,25 @@ Offline tests mock OpenAI and every HTTP transport; new tests must not touch the
 
 **Live evaluations cost credits or consume quotas and run only with explicit permission:** `python -m movie_db.harness.evaluation.run_routing_eval --live [--tool NAME] [--integrated | --series-index]` (planner routing without running the tools), `run_preference_routing_eval`, `run_rag_semantic_smoke`, `run_series_e2e`, `run_classifier_eval` (all in `movie_db/harness/evaluation/`, with their offline `plan`/`validate`/`report` parts), the pipelines' evaluations under `pipelines/*/eval/`, and the optional live checks of each tool (`tool/*/harness/live_smoke.py`, `web_api/harness/live_stream_check.py`). `python -m movie_db.harness.evaluation.run_rag_infra_check` checks both RAGs on Qdrant with stored vectors, without any model call.
 
+## Continuous integration (GitHub Actions)
+
+The workflows are in `.github/workflows/` and run on every push and pull request to `main`:
+
+- `ci-tests.yml`: the offline suite. It uses no real keys (`OPENAI_API_KEY` is a dummy value) and a network guard in `conftest.py` blocks every connection that is not loopback, so a test cannot spend credits by mistake.
+- `ci-lint.yml`: `ruff` with the error-only rules in `ruff.toml`.
+- `ci-docker.yml`: checks `docker-compose.yml`, builds the backend image and verifies that it contains no `.env` and no data.
+- `ci-security.yml`: `pip-audit` on the pinned requirements and `gitleaks` over the whole history (`.gitleaks.toml` allowlists the placeholder credentials of three test fixtures). Also runs every Monday.
+- `dependabot.yml`: weekly update pull requests for pip, GitHub Actions and Docker.
+
+No workflow uses a secret. The deployment (CD) is not active yet: it needs a server, a registry and a protected environment.
+
+Run the same checks locally:
+
+```bash
+python -m pytest -q -m "not integration and not qdrant_server" -p no:cacheprovider
+pip install ruff==0.17.6 && ruff check --no-cache .
+```
+
 ## Git notes
 
 `dbVettoriale/`, `cinema_db/data/`, `movie_db/data/`, `bin/`, `logs/` and `pipelines/*/data/` are local artifacts and are ignored by Git, as is `.env`; only `.env.example` is versioned. Commit messages are short, in English, lowercase.
