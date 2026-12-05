@@ -57,6 +57,10 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Causa: `tests/test_cinema_schema_map.py` passava il programma JavaScript come argomento (`node -e`), oltre il limite Linux di 128 KB per argomento. Su macOS non si vedeva. Corretto passando il programma via stdin (`98d6a77`). Nessun cambio di logica.
 - Replay completo su Node 20 + Python 3.11: 2971 passati, 0 falliti, 186 saltati; ruff passa.
 
+## Step 8b – branch protection su `main` (IN ATTESA: serve un'autenticazione GitHub, non fatta dall'agente)
+- Check da rendere obbligatori (nome del job, come appare nella lista dei check): backend `offline-tests`, `ruff`, `backend-image`, `python-dependencies`, `secrets`; frontend `lint-format-build`, `frontend-image`. Non obbligatori: `npm audit` (solo report).
+- Da fare a mano su GitHub (Settings → Branches) oppure con `gh api` autenticato. I nomi vanno verificati nella lista dei check dopo un run recente.
+
 ## Esiti dei run (letti dopo il reset del limite API)
 - Backend `38595cb` (`main`): `ci-tests`, `ci-lint`, `ci-docker`, `ci-security` **tutti verdi**.
 - Frontend: `ci`, `docker`, `security` verdi sui commit `6c9a465` e successivi.
