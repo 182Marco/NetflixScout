@@ -1,0 +1,17 @@
+# Public entry point. DOMAIN comes from the environment (docker-compose.prod.yml).
+# /api/* goes to the backend with the prefix removed (the backend routes start at /ready, /chat, ...);
+# everything else is the static frontend. Same origin for both, so no CORS is needed in production.
+{$DOMAIN} {
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy backend:8000 {
+			# the chat streams Server-Sent Events: send each piece at once
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:80
+	}
+}

@@ -1,0 +1,90 @@
+# NetflixScout in production: one VM (Oracle Always Free, Ubuntu on ARM), started by scripts/deploy_remote.sh.
+#
+# - Images come from GHCR, pinned by tag (the commit tested by CI). There is no `build:` here.
+# - Only Caddy publishes ports (80 and 443). Qdrant, the backend and the frontend stay on the internal network.
+# - Data lives on the host under /srv/netflixscout, OUTSIDE the images and OUTSIDE this file's lifecycle:
+#     /srv/netflixscout/qdrant_storage          Qdrant collections (read and written by Qdrant only)
+#     /srv/netflixscout/data/...sqlite3         cinema database, read-only inside the backend
+#     /srv/netflixscout/.env                    API keys, read by the backend at start (never copied into an image)
+# - NEVER run `docker compose down -v` on this stack: it would remove the named volumes (Caddy certificates). The
+#   Qdrant storage is a host path, so it is safe from `down -v`, but the rule stays: deploy with `up -d` only.
+#
+# Values from /srv/netflixscout/deploy.env (written by deploy_remote.sh): BACKEND_TAG, FRONTEND_TAG, DOMAIN.
+
+name: netflixscout
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    restart: unless-stopped
+    volumes:
+      - /srv/netflixscout/qdrant_storage:/qdrant/storage
+    networks: [internal]
+    healthcheck:
+      # same probe as the development stack: Qdrant's /readyz over /dev/tcp (the image has no curl or wget)
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  backend:
+    image: ghcr.io/182marco/netflixscout-backend:${BACKEND_TAG:?set BACKEND_TAG in deploy.env}
+    restart: unless-stopped
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    env_file:
+      - /srv/netflixscout/.env
+    environment:
+      VECTORSTORE_QDRANT_URL: http://qdrant:6333
+      CINEMA_DB_PATH: /app/cinema_db/data/cinema.v4.candidate6.sqlite3
+    volumes:
+      - /srv/netflixscout/data/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro
+    networks: [internal]
+    healthcheck:
+      # /ready: healthy only when Qdrant answers with the enabled collections and the cinema file reads
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=8).status == 200 else 1)"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 40s
+
+  frontend:
+    image: ghcr.io/182marco/marco-m-netflix:${FRONTEND_TAG:?set FRONTEND_TAG in deploy.env}
+    restart: unless-stopped
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  caddy:
+    # the only public entry point: HTTPS certificates from Let's Encrypt for DOMAIN, routes in deploy/Caddyfile
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy.env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [internal]
+
+networks:
+  internal: {}
+
+volumes:
+  # Caddy's certificates: losing them only means Caddy asks Let's Encrypt again
+  caddy_data:
+  caddy_config:
