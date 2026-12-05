@@ -57,6 +57,12 @@ Decisioni approvate dal proprietario (2026-12-04): D1–D8 secondo le proposte r
 - Causa: `tests/test_cinema_schema_map.py` passava il programma JavaScript come argomento (`node -e`), oltre il limite Linux di 128 KB per argomento. Su macOS non si vedeva. Corretto passando il programma via stdin (`98d6a77`). Nessun cambio di logica.
 - Replay completo su Node 20 + Python 3.11: 2971 passati, 0 falliti, 186 saltati; ruff passa.
 
+## Esiti dei run (letti dopo il reset del limite API)
+- Backend `38595cb` (`main`): `ci-tests`, `ci-lint`, `ci-docker`, `ci-security` **tutti verdi**.
+- Frontend: `ci`, `docker`, `security` verdi sui commit `6c9a465` e successivi.
+- **Rosso, NON su `main`**: `ci-docker` sul ramo Dependabot `dependabot/docker/python-3.15-slim` (PR del commit `16f4199`, bump dell'immagine base da `python:3.11-slim` a `3.15-slim`). Riprodotto in locale: `numpy==2.2.6` (pinnato) non ha wheel per Python 3.15, pip prova a compilarlo, e l'immagine non ha compilatore (`Unknown compiler(s)`). Il PR **non va unito** così com'è. Opzioni, da decidere: tenere 3.11 (chiudere il PR), oppure alzare prima numpy (e gli altri pin) a versioni con wheel per 3.15 e ripetere il controllo. Non ho modificato nulla su `main`.
+- Nota: il registro del clone pulito non è stato aggiornato per gli step 7/8 finché i run non sono stati letti; ora sono letti.
+
 ## Step 9 – documentazione (PUBBLICATO: backend `38595cb`, frontend `69af9ea`)
 - Backend: `mappa.html` con quinto tab «CI/CD» (`renderCicd`, route `cicd`, nessun CSS nuovo, comandi in `pre.cmd` con «Copia»), voce `.github/` in `TREE`; sezione CI nel `README.md`; riga in `AGENTS.md`. Verifiche: JavaScript della mappa valido (`node --check`), `test_cinema_schema_map` 10 passati e 1 skip preesistente, `test_rebuild_docs` 31 passati.
 - Frontend: sezione CI nel `README.md`, Prettier ok.
