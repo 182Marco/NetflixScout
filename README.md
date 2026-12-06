@@ -337,6 +337,20 @@ A frontend opens a conversation (`POST /conversations`), sends messages (`POST /
 
 Every setting, **defaults included**, wins over an explicit request that contradicts it. The planner declares the conflict (`conflicts`) in the same call that picks the tool; the answer opens with a fixed sentence in the user's language (it/en/de, any other language reads English) that says there is a conflict and which setting prevails, then serves the part of the request that is compatible and never executes the other. `content_type` is also enforced on the tools by a deterministic guard (`preferences/policy.py`): with *series* the film RAG and the `movielens` operation cannot be used and the film operations of TMDb are removed; with *film* TVmaze, the series RAG and the TV operations are removed. For preferred sources a conflict is only an explicit request for a different source. Settings add no tool call, except the `interviews` source, which also searches YouTube for an identified film. Defaults: no spoilers, `medium` length, `technician` tone, alternatives comparison, films and series, official information. Known limit: with binding defaults many legitimate requests ("briefly", "just one") produce a conflict, and detecting it is the planner's judgement.
 
+## Deploy on a VM (pull-based, not active)
+
+The production stack is prepared for one Hetzner VM. The isolated test runs NetflixScout alone (no Foodsy site or variable); the shared two-site Caddy layout is kept in `deploy/edge/Caddyfile.shared`. Nothing is deployed yet.
+
+- `docker-compose.prod.yml`: Qdrant, backend and frontend. No published ports: only the edge proxy is reachable. Every image is pinned by digest (Qdrant by digest; backend and frontend from the release manifest).
+- `deploy/edge/`: one Caddy in its own Compose project (`edge`), the only service on ports 80 and 443. It is independent of the application stacks; with the default `Caddyfile` it knows only NetflixScout.
+- `deploy/host/`: systemd units for the release timer (every 5 minutes), the Docker drop-in that waits for the data volume, the volume mount script and `INSTALL.md` (the one-time steps on the server, in order).
+- `scripts/pull_release.sh` (run by the timer) reads the release image with read-only credentials, validates the manifest with its own copy of `scripts/release_manifest.py` and deploys the digests with `scripts/deploy_remote.sh`. A failed release is recorded and not retried; the previous digests are restored.
+- `scripts/hetzner_ondemand.sh`: wake and sleep of the server with the data volume. The volume is never deleted or formatted by the scripts.
+- `deploy/host/BENCHMARK_4GB.md` is the procedure for the 4 GB benchmark (not run yet); `deploy/host/BACKUP.md` is the backup strategy and restore check (a design, not implemented).
+- `scripts/ram_budget.py` sums the memory caps of the Compose files; `scripts/bench_host.sh` samples memory and CPU on the server (read-only); `scripts/bench_load.py` sends concurrent read-only requests (GET, and Qdrant searches with a stored vector, no OpenAI cost) and reports latency and errors.
+
+The first deploy needs owner actions on the server and on GitHub: see `deploy/host/INSTALL.md`.
+
 ## Tests and evaluations
 
 ```bash
@@ -358,7 +372,10 @@ The workflows are in `.github/workflows/` and run on every push and pull request
 - `ci-security.yml`: `pip-audit` on the pinned requirements and `gitleaks` over the whole history (`.gitleaks.toml` allowlists the placeholder credentials of three test fixtures). Also runs every Monday.
 - `dependabot.yml`: weekly update pull requests for pip, GitHub Actions and Docker.
 
-No workflow uses a secret. The deployment (CD) is not active yet: it needs a server, a registry and a protected environment.
+- `cd-release.yml`: builds the backend and the frontend for `linux/amd64`, pushes them to GHCR by commit and writes a release manifest with their digests. It never connects to a server. It runs only when the repository variable `CD_ENABLED` is `true` (it is not set yet).
+- `scripts/check_action_pins.py`: reports every GitHub Action that is not pinned to a full commit SHA. Today it reports 18 references as not pinned (versions by tag): pinning them needs the SHAs, to be read from GitHub when the owner approves it.
+
+The only secret the workflows use is the built-in `GITHUB_TOKEN` (with `packages: write` in the release job). The frontend build reads `VUE_APP_TMDB_API_KEY` from a repository variable: that value ends up in the public JavaScript bundle and is not a secret.
 
 Run the same checks locally:
 

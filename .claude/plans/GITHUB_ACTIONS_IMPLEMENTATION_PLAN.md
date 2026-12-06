@@ -115,7 +115,9 @@ Ogni step ha la propria accettazione sopra. Dopo lo step 9: una PR di prova su c
 ## 9. Primo step
 Step 0 (documenti), poi step 1 (baseline in clone pulito), che sblocca D2.
 
-## 10. Pubblicazione su Oracle Always Free (aggiunta il 2026-12-05)
+## 10. Pubblicazione su Oracle Always Free (aggiunta il 2026-12-05) — SUPERATA dalla sezione 11
+
+> Oracle non ha capacità Ampere nella regione scelta. Questa sezione resta come storia; le decisioni valide sono in 11.
 
 Obiettivo: il backend, Qdrant e il frontend girano su una VM Oracle Always Free (Ampere ARM, Ubuntu 24.04, 2 OCPU, 12 GB RAM, circa 50 GB di disco), esposti in HTTPS su un dominio. GitHub Actions costruisce le immagini per ARM, le pubblica su GHCR e fa il deploy via SSH, con healthcheck e rollback sulla VM. La CD resta spenta (`CD_ENABLED`) fino al primo deploy manuale riuscito.
 
@@ -158,3 +160,75 @@ Legenda proprietario: **AGENTE** (lo faccio io nel repo o via SSH), **UTENTE** (
 - **Capacità**: la VM Ampere può non essere disponibile nella regione scelta; in quel caso si riprova o si cambia regione (con l'account già creato non si cambia home region).
 - **Memoria**: non ho misurato la RAM di Qdrant con queste collezioni. Lo swap da 4 GB è una rete di sicurezza, non una stima.
 - **Un solo worker e cronologia in memoria**: il backend non va replicato. Ogni deploy che cambia l'immagine ricrea il container, e le conversazioni in corso si perdono (accettato per un progetto demo).
+
+## 11. Pubblicazione on-demand su Hetzner (aggiunta il 2026-12-05, sostituisce la 10)
+
+Obiettivo: il sito resta raggiungibile dal CV con la landing sempre online, la chat (backend e Qdrant) gira solo quando serve, e il costo fisso è quasi zero. Il recruiter che apre la landing guarda i video mentre la chat si accende.
+
+### Presupposti (decisi dal proprietario)
+- **VM Hetzner CPX22** (x86 AMD, 2 vCPU, 4 GB, 80 GB), fatturata all'ora (€0,032/h). Il CAX11 ARM non è ordinabile («Limited availability» in console), quindi la build passa a `linux/amd64`. Il CPX12 (2 GB) è al limite con Qdrant da ~1 GB: scartato.
+- **Accensione da snapshot**: il server viene creato dallo snapshot dell'ultimo stato buono. **Spegnere non basta**: un server spento è fatturato, si paga solo cancellandolo.
+- **Primary IPv4** riservato: sopravvive alla cancellazione, quindi il DNS non cambia.
+- **Landing statica sempre online** (Cloudflare Pages, gratis). Il Worker di accensione la chiama quando un visitatore arriva (da definire, vedi sotto). Il token Hetzner sta solo nel Worker o sul Mac, mai nel browser.
+- Costo atteso: da €1 a €5 al mese con poche visite; circa €140–240 l'anno se acceso sempre (non è la scelta).
+
+### Cosa cambia nel repository (FATTO, offline)
+- `.github/workflows/cd-release.yml`: build su `ubuntu-24.04` con `linux/amd64` (backend e frontend).
+- `docker-compose.prod.yml`: nessun volume Docker con nome; i certificati di Caddy in `/srv/netflixscout/caddy/{data,config}`, così sopravvivono alla cancellazione del server ed evitano nuove emissioni Let's Encrypt a ogni risveglio (limite per dominio).
+- `scripts/oracle_bootstrap.sh`: crea anche le cartelle di Caddy (il nome dello script è storico; rinominarlo è una decisione a parte).
+- `scripts/hetzner_ondemand.sh`: `status`, `wake` (crea da snapshot, attende `/api/ready`), `sleep` (stop dello stack, poi cancella il server), `snapshot` (stop, snapshot, riavvio, tiene solo il più recente). Token da `HCLOUD_TOKEN`, passato a curl con un file temporaneo (non compare negli argomenti).
+- Test: `tests/test_hetzner_ondemand.py` (9, con curl e ssh finti), `tests/test_prod_compose.py` e `tests/test_deploy_script.py` aggiornati (24 passati).
+
+### Stato dei passi
+| Passo | Proprietario | Stato | Note |
+|---|---|---|---|
+| H0 Account Hetzner e verifica | UTENTE | DA FARE | Progetto «netflixscout» |
+| H1 Chiave SSH personale e chiave di deploy | UTENTE + AGENTE | DA FARE | Due chiavi; la privata della deploy resta fuori dal repository |
+| H2 Cloud Firewall | UTENTE | DA FARE | TCP 22 dal tuo IP, TCP 80 e 443 da ovunque. Annotare l'id |
+| H3 Primary IPv4 | UTENTE | DA FARE | Annotare l'id. Costo circa €0,5–1/mese (verificare) |
+| H4 Primo server CPX22 (Ubuntu 24.04, amd64) | UTENTE | DA FARE | Creato a mano, poi preparazione con `scripts/oracle_bootstrap.sh` via SSH |
+| H5 Dominio | UTENTE | DA FARE | Record A verso il Primary IP |
+| H6 Primo deploy manuale | AGENTE | DA FARE | `DOMAIN=… scripts/deploy_remote.sh <tag>` sul server |
+| H7 Primo snapshot | AGENTE (con `HCLOUD_TOKEN` tuo) | DA FARE | `scripts/hetzner_ondemand.sh snapshot` |
+| H8 Prova sleep → wake | AGENTE + UTENTE | DA FARE | Misurare il tempo fino a `/api/ready` e il costo reale in console |
+| H9 Worker di accensione | AGENTE | DA FARE | Decisione aperta sotto |
+| H10 Landing e stato «in avvio» | UTENTE (landing) | DA FARE | Pulsante che si attiva con `/api/ready` |
+| H11 Spegnimento per inattività | AGENTE | DA FARE | Decisione aperta sotto |
+| C1–C4 CD | come sezione 10 | DA FARE | `CD_ENABLED` resta `false` fino a H6 |
+
+### Decisioni aperte
+1. **Chi accende e chi spegne**. Proposta: il Worker (Cloudflare, gratis) riceve la chiamata dalla landing e crea il server con l'API Hetzner. Lo spegnimento per inattività: un Worker con cron che cancella il server se nessun utente ha usato la chat per 30 minuti; l'uso è visibile solo se la chat invia un «heartbeat» al Worker. Da confermare.
+2. **Rate limit sull'accensione**: una sola creazione alla volta e un massimo per ora, così un bot non accende il server in continuazione.
+3. **Limite di spesa**: budget alert in Hetzner e limite nel pannello OpenAI.
+
+### Rischi
+- Il primo visitatore attende circa 2–3 minuti (misura da fare in H8).
+- Lo snapshot va rifatto dopo ogni deploy che cambia i dati; i dati Qdrant cambiano solo con la pipeline, non con le chat (la cronologia è in memoria e si perde allo spegnimento, accettato per una demo).
+- Un server cancellato con la chat in corso interrompe la conversazione.
+
+
+## 12. Confronto con Foodsy e configurazione condivisa (aggiunta il 2026-12-06)
+
+Relazione completa: `.claude/plans/INFRASTRUCTURE_COST_COMPARISON.md` (misure, configurazioni A–D, tabella dei costi, raccomandazioni e limiti).
+
+Punti che cambiano il piano di NetflixScout:
+- **Costi di riferimento** (console Hetzner, IVA non indicata): CPX22 €20,12/mese; CPX12 €11,58 non regge NetflixScout perché serve 2 vCPU; CPX02 €6,09 per Foodsy da solo.
+- **Configurazione condivisa**: CPX22 (2 vCPU, 4 GB) regge NetflixScout e Foodsy con circa 2 GB di margine, se il chatbot di Foodsy usa API o recupero in PHP (€20,12 in totale). Con un modello di embedding locale in Python serve CPX32 (€36,59).
+- **Raccomandazione attuale**: CPX22 condiviso con la modalità on-demand di questa sezione, da estendere a entrambi i progetti, oppure CPX22 sempre acceso se la stabilità conta più del costo. Non ancora scelto dal proprietario.
+- **Foodsy non è ancora deployabile** con il `Dockerfile` attuale: PHP 8.2 non è compatibile con Laravel 7, Apache non serve `public/`, nessuna migrazione all'avvio. Il piano Render free non ha disco persistente. Le correzioni sono nella sezione 7 della relazione, da decidere con il proprietario di Foodsy.
+- **Prezzi da verificare**: OVH VPS-1 (circa €3,81 IVA escl., fonte secondaria) potrebbe costare un quinto di CPX22; Render Starter e OVH vanno confermati sui siti dei provider prima di decidere.
+
+## 13. Architettura con Volume persistente (aggiunta il 2026-12-06, sostituisce il ruolo dello snapshot come contenitore dei dati)
+
+Decisione: il server CPX22 è ricreabile; i dati stanno su un **Volume Hetzner separato** (stessa location, Helsinki `hel1`). Dettaglio, costi e procedure in `.claude/plans/INFRASTRUCTURE_COST_COMPARISON.md`, sezione 10.
+
+Fatti verificati nella documentazione Hetzner (pagine Volumes, FAQ e overview, letture del 2026-12-06):
+- un Volume si collega a un solo server alla volta; fino a 16 Volumi per server;
+- dimensione da 10 GB a 10 TB, aumentabile senza downtime, **non riducibile**;
+- disponibile a Helsinki;
+- **nessuno snapshot e nessun backup per i Volumi**: i backup del server non includono i Volumi collegati. Il Volume non è quindi una copia di sicurezza;
+- fatturazione oraria con tetto mensile.
+
+Non verificato (la documentazione non lo dice, serve un test autorizzato): se il server può essere eliminato con il Volume collegato; se i dati sopravvivono all'eliminazione del server; il percorso del dispositivo `/dev/disk/by-id/scsi-0HC_Volume_<id>`; il comportamento del parametro di formattazione alla creazione.
+
+Decisioni da prendere: report, sezione 10.6 (backup dei dati) e 10.11 (problemi aperti). Checklist operativa: sezione 10.9.
