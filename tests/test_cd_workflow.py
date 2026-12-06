@@ -65,6 +65,26 @@ def test_the_release_image_is_tagged_prod_and_by_commit_and_built_from_scratch()
     assert "FROM scratch" in dockerfile
 
 
+def test_the_release_refuses_to_build_without_a_valid_domain():
+    steps = _steps()
+    check = next(i for i, s in enumerate(steps) if s.get("name") == "Check DOMAIN")
+    build = next(i for i, s in enumerate(steps) if s.get("uses", "").startswith("docker/build-push-action"))
+    assert check < build
+    step = steps[check]
+    assert step["env"]["DOMAIN"] == "${{ vars.DOMAIN }}"
+    assert "exit 1" in step["run"]
+    # the same host-name shape the frontend build argument needs: a missing value must not produce https:///api
+    import re
+    pattern = re.search(r"=~ (\^\S+\$)", step["run"]).group(1)
+    regex = re.compile(pattern)
+    assert regex.match("netflixscout.example.org")
+    assert regex.match("ns-1.example.org")
+    assert not regex.match("")
+    assert not regex.match("example")
+    assert not regex.match("https://example.org")
+    assert not regex.match("example.org/api")
+
+
 def test_the_bundle_contains_the_compose_file_and_the_deploy_script_only():
     text = _text()
     assert "cp docker-compose.prod.yml release/" in text

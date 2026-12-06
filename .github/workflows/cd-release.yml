@@ -48,6 +48,17 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
+      # Fails before anything is built or pushed when DOMAIN is missing or malformed. Without it the frontend build
+      # argument would be "https:///api": not empty, so config.js would not fall back, and a broken bundle would ship.
+      - name: Check DOMAIN
+        env:
+          DOMAIN: ${{ vars.DOMAIN }}
+        run: |
+          if ! [[ "$DOMAIN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]]; then
+            echo "repository variable DOMAIN is missing or not a host name (for example netflixscout.example.org): no release" >&2
+            exit 1
+          fi
+
       - id: meta
         env:
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
