@@ -14,6 +14,7 @@ from app import build_ready_app
 
 from .conversations.store import ConversationStore
 from .routes.endpoints import WebApiState, router
+from .routes.tmdb import router as tmdb_router
 from .routes.errors import register_error_handlers
 from .settings import WebApiSettings, load_settings
 
@@ -55,4 +56,5 @@ def create_app(
     )
     register_error_handlers(app)
     app.include_router(router)
+    app.include_router(tmdb_router)
     return app

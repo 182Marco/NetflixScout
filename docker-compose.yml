@@ -64,9 +64,7 @@ services:
       args:
         # read by the browser, so it is the address seen FROM THE HOST, not the compose network name
         VUE_APP_CHAT_API_URL: http://localhost:${BACKEND_PORT:-8010}
-        VUE_APP_TMDB_BASE_URL: ${VUE_APP_TMDB_BASE_URL:-https://api.themoviedb.org/3}
-        # WARNING: build-time values end up in the public JavaScript bundle (as they already do on the static site)
-        VUE_APP_TMDB_API_KEY: ${VUE_APP_TMDB_API_KEY:-}
+        # the TMDb key is NOT a build argument: it stays in the backend environment (.env), see web_api/tmdb_proxy.py
     image: netflixscout-frontend:dev
     restart: unless-stopped
     depends_on:

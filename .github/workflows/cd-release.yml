@@ -12,8 +12,8 @@ name: cd-release
 # OFF until the repository variable CD_ENABLED is 'true'. Runs after a green ci-tests on main, or by hand.
 #
 # Needed in GitHub before it runs:
-#   variables (repository): CD_ENABLED, VUE_APP_TMDB_BASE_URL, VUE_APP_TMDB_API_KEY, DOMAIN (only for the frontend build)
-# VUE_APP_* values are read at build time and end up in the public JavaScript bundle: they are not secrets.
+#   variables (repository): CD_ENABLED, DOMAIN (only for the frontend build: the public address of the backend)
+# The frontend gets no TMDb key at build time: TMDb calls go through the backend proxy (web_api/tmdb_proxy.py).
 # The only credential used is GITHUB_TOKEN, with packages: write, for this run.
 
 on:
@@ -90,8 +90,6 @@ jobs:
           tags: ghcr.io/182marco/marco-m-netflix:${{ steps.meta.outputs.tag }}
           build-args: |
             VUE_APP_CHAT_API_URL=https://${{ vars.DOMAIN }}/api
-            VUE_APP_TMDB_BASE_URL=${{ vars.VUE_APP_TMDB_BASE_URL }}
-            VUE_APP_TMDB_API_KEY=${{ vars.VUE_APP_TMDB_API_KEY }}
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
 

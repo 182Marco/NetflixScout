@@ -66,7 +66,7 @@ docker compose ps                       # qdrant, backend and frontend must be h
 - Do not run `scripts/stop_services.sh` (`nf-stop`) while the Docker stack is up: on Colima the ports 6333, 8010 and 8080 are forwarded by an `ssh` process, and `nf-stop` terminates whatever listens on 6333, 8000 and 8001.
 - Do not start `scripts/start_qdrant.sh` while the Docker `qdrant` service runs: both want port 6333, and the local one must not share the Docker storage.
 - The start-up commands for both modes, with copy buttons, are in `mappa.html`: the tabs «Link di avvio» (where each service answers) and «Comandi» (the commands).
-- The frontend's `VUE_APP_TMDB_API_KEY` is baked into the public JavaScript bundle at build time (the same happens on the static site).
+- TMDb calls from the browser go through the backend (`GET /tmdb/...`, `web_api/tmdb_proxy.py`): the key stays in the server's `.env` and is never in the frontend bundle. Do not add `VUE_APP_TMDB_*` to the frontend build: a local build also inlines the local `.env` into the bundle.
 
 ## Prerequisites and setup
 
@@ -375,7 +375,7 @@ The workflows are in `.github/workflows/` and run on every push and pull request
 - `cd-release.yml`: builds the backend and the frontend for `linux/amd64`, pushes them to GHCR by commit and writes a release manifest with their digests. It never connects to a server. It runs only when the repository variable `CD_ENABLED` is `true` (it is not set yet).
 - `scripts/check_action_pins.py`: reports every GitHub Action that is not pinned to a full commit SHA. Today it reports 18 references as not pinned (versions by tag): pinning them needs the SHAs, to be read from GitHub when the owner approves it.
 
-The only secret the workflows use is the built-in `GITHUB_TOKEN` (with `packages: write` in the release job). The frontend build reads `VUE_APP_TMDB_API_KEY` from a repository variable: that value ends up in the public JavaScript bundle and is not a secret.
+The only secret the workflows use is the built-in `GITHUB_TOKEN` (with `packages: write` in the release job). The frontend build receives no TMDb key: the key is read by the backend from its own environment.
 
 Run the same checks locally:
 
