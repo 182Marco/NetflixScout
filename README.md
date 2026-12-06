@@ -339,7 +339,7 @@ Every setting, **defaults included**, wins over an explicit request that contrad
 
 ## Deploy on a VM (pull-based, not active)
 
-The production stack is prepared for one Hetzner VM. The isolated test runs NetflixScout alone (no Foodsy site or variable); the shared two-site Caddy layout is kept in `deploy/edge/Caddyfile.shared`. Nothing is deployed yet.
+The production stack is prepared for one Hetzner VM. The isolated test runs NetflixScout alone (no Foodsy site or variable); the shared two-site Caddy layout is kept in `deploy/edge/Caddyfile.shared`. Public state (checked 2026-12-06): the backend runs on the Hetzner VM and is reachable over HTTPS at `https://37-27-199-103.sslip.io/api` (free hostname from sslip.io, certificate issued by Caddy, no purchased domain). The frontend is published on GitHub Pages at `https://182marco.github.io/marco-m-netflix/` and calls that backend. The release pipeline stays off (`CD_ENABLED` not set): the server compose file was updated by hand from this repository, with a backup of the previous file, and the OpenAI key on the server is still a placeholder, so chat answers need a real key.
 
 - `docker-compose.prod.yml`: Qdrant, backend and frontend. No published ports: only the edge proxy is reachable. Every image is pinned by digest (Qdrant by digest; backend and frontend from the release manifest).
 - `deploy/edge/`: one Caddy in its own Compose project (`edge`), the only service on ports 80 and 443. It is independent of the application stacks; with the default `Caddyfile` it knows only NetflixScout.
