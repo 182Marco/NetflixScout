@@ -64,7 +64,7 @@ echo "rules saved (netfilter-persistent)"
 
 echo "== directories"
 install -d -m 0755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$ROOT" "$ROOT/app" "$ROOT/data" "$ROOT/state"
-install -d -m 0755 "$ROOT/qdrant_storage"
+install -d -m 0755 "$ROOT/qdrant_storage" "$ROOT/caddy/data" "$ROOT/caddy/config"
 echo "layout ready under $ROOT:"
 ls -la "$ROOT"
 

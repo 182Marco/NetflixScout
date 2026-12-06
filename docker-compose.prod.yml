@@ -1,24 +1,39 @@
-# NetflixScout in production: one VM (Oracle Always Free, Ubuntu on ARM), started by scripts/deploy_remote.sh.
+# NetflixScout in production: the application stack on one Hetzner VM (hel1, x86). Started by scripts/deploy_remote.sh.
 #
-# - Images come from GHCR, pinned by tag (the commit tested by CI). There is no `build:` here.
-# - Only Caddy publishes ports (80 and 443). Qdrant, the backend and the frontend stay on the internal network.
-# - Data lives on the host under /srv/netflixscout, OUTSIDE the images and OUTSIDE this file's lifecycle:
-#     /srv/netflixscout/qdrant_storage          Qdrant collections (read and written by Qdrant only)
-#     /srv/netflixscout/data/...sqlite3         cinema database, read-only inside the backend
-#     /srv/netflixscout/.env                    API keys, read by the backend at start (never copied into an image)
-# - NEVER run `docker compose down -v` on this stack: it would remove the named volumes (Caddy certificates). The
-#   Qdrant storage is a host path, so it is safe from `down -v`, but the rule stays: deploy with `up -d` only.
-#
-# Values from /srv/netflixscout/deploy.env (written by deploy_remote.sh): BACKEND_TAG, FRONTEND_TAG, DOMAIN.
+# - Images come from GHCR, pinned BY DIGEST (BACKEND_IMAGE, FRONTEND_IMAGE in deploy.env, written by deploy_remote.sh).
+#   No `build:` here: nothing is compiled on the VM.
+# - No published ports. The public entry point is the shared reverse proxy (deploy/edge/, its own Compose project),
+#   which reaches this stack through the external network `edge`, with the aliases ns-backend and ns-frontend.
+# - Data are on the data Volume, mounted at /srv/data (deploy/host/): /srv/data/netflixscout/...
+#     qdrant_storage/        Qdrant collections (read and written by Qdrant only)
+#     cinema/...sqlite3      cinema database, read-only inside the backend
+#   Secrets are NOT on the Volume: /srv/netflixscout/.env (system disk, 600), read by the backend at start.
+# - Nothing is a named volume: all state is a host path, so the stack survives the server being deleted and recreated.
+#   Deploy with `up -d` only; never `down -v`.
+# - Docker starts only after /srv/data is mounted (systemd drop-in, deploy/host/docker.service.d/): containers cannot
+#   create empty data directories on the system disk when the Volume is missing.
+# - Memory limits (mem_limit) are caps, not reservations; the budget is in DEPLOYMENT_HETZNER_PLAN.md section 32.
+# - Logs: json-file with rotation on every service (10 MB x 5 files).
+
+# Values from /srv/netflixscout/deploy.env (written by deploy_remote.sh): BACKEND_IMAGE, FRONTEND_IMAGE, DOMAIN.
+# BACKEND_TAG and FRONTEND_TAG are kept there for humans only: the tag is mutable, the digest is what runs.
 
 name: netflixscout
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   qdrant:
-    image: qdrant/qdrant:v1.20.0
+    image: qdrant/qdrant:v1.20.0@sha256:9bfc89f9914fc14876a88c05270685921a55b8877b254a98bcc1cc2f0a424cd2
     restart: unless-stopped
+    mem_limit: 2g
+    logging: *logging
     volumes:
-      - /srv/netflixscout/qdrant_storage:/qdrant/storage
+      - /srv/data/netflixscout/qdrant_storage:/qdrant/storage
     networks: [internal]
     healthcheck:
       # same probe as the development stack: Qdrant's /readyz over /dev/tcp (the image has no curl or wget)
@@ -29,8 +44,11 @@ services:
       start_period: 30s
 
   backend:
-    image: ghcr.io/182marco/netflixscout-backend:${BACKEND_TAG:?set BACKEND_TAG in deploy.env}
+    # digest, not tag: the exact image CI produced and the pull recorded (see deploy_remote.sh)
+    image: ${BACKEND_IMAGE:?set BACKEND_IMAGE (ghcr.io/...@sha256:...) in deploy.env}
     restart: unless-stopped
+    mem_limit: 1g
+    logging: *logging
     depends_on:
       qdrant:
         condition: service_healthy
@@ -40,8 +58,11 @@ services:
       VECTORSTORE_QDRANT_URL: http://qdrant:6333
       CINEMA_DB_PATH: /app/cinema_db/data/cinema.v4.candidate6.sqlite3
     volumes:
-      - /srv/netflixscout/data/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro
-    networks: [internal]
+      - /srv/data/netflixscout/cinema/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro
+    networks:
+      internal: {}
+      edge:
+        aliases: [ns-backend]
     healthcheck:
       # /ready: healthy only when Qdrant answers with the enabled collections and the cinema file reads
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=8).status == 200 else 1)"]
@@ -51,9 +72,13 @@ services:
       start_period: 40s
 
   frontend:
-    image: ghcr.io/182marco/marco-m-netflix:${FRONTEND_TAG:?set FRONTEND_TAG in deploy.env}
+    image: ${FRONTEND_IMAGE:?set FRONTEND_IMAGE (ghcr.io/...@sha256:...) in deploy.env}
     restart: unless-stopped
-    networks: [internal]
+    mem_limit: 64m
+    logging: *logging
+    networks:
+      edge:
+        aliases: [ns-frontend]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
       interval: 15s
@@ -61,30 +86,8 @@ services:
       retries: 3
       start_period: 5s
 
-  caddy:
-    # the only public entry point: HTTPS certificates from Let's Encrypt for DOMAIN, routes in deploy/Caddyfile
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on:
-      backend:
-        condition: service_healthy
-      frontend:
-        condition: service_healthy
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN in deploy.env}
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    networks: [internal]
-
 networks:
   internal: {}
-
-volumes:
-  # Caddy's certificates: losing them only means Caddy asks Let's Encrypt again
-  caddy_data:
-  caddy_config:
+  edge:
+    external: true
+    name: edge

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Mounts the NetflixScout data Volume on the VM. Installed as /usr/local/sbin/netflixscout-data-mount (root).
+# Run by scripts/hetzner_ondemand.sh (wake) over SSH, and at boot by fstab (nofail) if the Volume is attached.
+#
+# Rules: it never formats, never creates a filesystem, never creates the data directories (they are the first deploy's
+# job), never deletes anything. It mounts by UUID read from a root-only file, and only if the filesystem is already there.
+set -euo pipefail
+
+MOUNT="${NETFLIXSCOUT_DATA_MOUNT:-/srv/data}"
+UUID_FILE="${NETFLIXSCOUT_DATA_UUID_FILE:-/etc/netflixscout/data.uuid}"
+DEVICE_DIR="${NETFLIXSCOUT_DEVICE_DIR:-/dev/disk/by-uuid}"
+REQUIRED_DIRS=(netflixscout/qdrant_storage netflixscout/cinema)
+
+die() { echo "netflixscout-data-mount: $*" >&2; exit 1; }
+
+[[ -f "$UUID_FILE" ]] || die "$UUID_FILE missing: write the Volume's filesystem UUID there (root, 644 is fine, no secret)"
+uuid="$(tr -d '[:space:]' < "$UUID_FILE")"
+[[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] || die "$UUID_FILE does not hold a UUID"
+
+if mountpoint -q "$MOUNT"; then
+  echo "already mounted: $MOUNT"
+else
+  # no filesystem with this UUID = the Volume is not attached or was never prepared: stop, never mkfs
+  [[ -e "$DEVICE_DIR/$uuid" ]] || die "no device with UUID $uuid: Volume not attached, or not prepared (nothing formatted)"
+  mkdir -p "$MOUNT"
+  mount -o defaults,nofail "UUID=$uuid" "$MOUNT"
+  echo "mounted UUID=$uuid on $MOUNT"
+fi
+
+for dir in "${REQUIRED_DIRS[@]}"; do
+  [[ -d "$MOUNT/$dir" ]] || die "$MOUNT/$dir missing: the first deploy creates the data directories, this script does not"
+done
+
+# docker waits for this mount (drop-in in deploy/host/docker.service.d/): start it now if it was held back
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl start docker
+fi
+echo "data volume ready"

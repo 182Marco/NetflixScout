@@ -1,0 +1,40 @@
+# Shared reverse proxy (Caddy) for every project on the VM. Its OWN Compose project: deploying or rolling back NetflixScout
+# or Foodsy never restarts it, and it never restarts them.
+#
+# - The only service that publishes ports: 80 and 443 (HTTPS certificates from Let's Encrypt for the two host names).
+# - It reaches the applications through the external network `edge` (created once on the VM: docker network create edge).
+# - Host names come from edge.env (EDGE_NETFLIXSCOUT_HOST; EDGE_FOODSY_HOST only for the shared layout): no domain in this repository.
+# - The Caddyfile is chosen with EDGE_CADDYFILE: ./Caddyfile (NetflixScout alone, default) or ./Caddyfile.shared (both projects).
+# - Certificates live on the data Volume (/srv/data/edge): wiping the system disk does not cause new certificate requests.
+#
+#   docker compose -p edge -f deploy/edge/docker-compose.edge.yml --env-file /srv/netflixscout/edge.env up -d
+name: edge
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  caddy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+    environment:
+      EDGE_NETFLIXSCOUT_HOST: ${EDGE_NETFLIXSCOUT_HOST:?set EDGE_NETFLIXSCOUT_HOST in edge.env}
+      EDGE_FOODSY_HOST: ${EDGE_FOODSY_HOST:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ${EDGE_CADDYFILE:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      - /srv/data/edge/caddy/data:/data
+      - /srv/data/edge/caddy/config:/config
+    networks: [edge]
+
+networks:
+  edge:
+    external: true
+    name: edge

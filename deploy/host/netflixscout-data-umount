@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Unmounts the NetflixScout data Volume before the server is deleted. Installed as /usr/local/sbin/netflixscout-data-umount.
+# Plain umount only: a busy mount fails (the containers must be stopped first, scripts/hetzner_ondemand.sh does that).
+# Never lazy (-l), never formats, never deletes data.
+set -euo pipefail
+
+MOUNT="${NETFLIXSCOUT_DATA_MOUNT:-/srv/data}"
+
+if ! mountpoint -q "$MOUNT"; then
+  echo "not mounted: $MOUNT"
+  exit 0
+fi
+sync
+umount "$MOUNT" || { echo "netflixscout-data-umount: $MOUNT is busy: stop the stack and retry" >&2; exit 1; }
+echo "unmounted $MOUNT"

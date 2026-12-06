@@ -1,0 +1,23 @@
+# SHARED layout: NetflixScout AND Foodsy on one VM (future). Selected with EDGE_CADDYFILE=./Caddyfile.shared.
+# Requires EDGE_FOODSY_HOST. The isolated test uses ./Caddyfile (NetflixScout only).
+# Foodsy: everything to its application container.
+# Both sites stream: flush each piece at once (Server-Sent Events in NetflixScout's chat).
+{$EDGE_NETFLIXSCOUT_HOST} {
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy ns-backend:8000 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy ns-frontend:80
+	}
+}
+
+{$EDGE_FOODSY_HOST} {
+	encode zstd gzip
+
+	reverse_proxy foodsy-app:80
+}

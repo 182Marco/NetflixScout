@@ -1,0 +1,18 @@
+# Public entry point for NetflixScout ALONE (isolated test on the 4 GB server). No Foodsy site, no Foodsy variable.
+# Host names come from the environment (edge.env); nothing is hard-coded.
+# /api/* goes to the backend without the prefix; everything else to the frontend.
+# Streams: flush each piece at once (Server-Sent Events in NetflixScout's chat).
+# The shared two-site layout (Foodsy included) is in Caddyfile.shared, selected with EDGE_CADDYFILE.
+{$EDGE_NETFLIXSCOUT_HOST} {
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy ns-backend:8000 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy ns-frontend:80
+	}
+}

@@ -1,0 +1,2 @@
+# fstab (one line, UUID from /etc/netflixscout/data.uuid; nofail so a missing Volume does not block the boot)
+# UUID=<filesystem-uuid>  /srv/data  ext4  defaults,nofail  0  2

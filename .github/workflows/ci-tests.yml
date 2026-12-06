@@ -23,11 +23,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.11"
           cache: pip
@@ -42,7 +42,7 @@ jobs:
       # tiktoken downloads its tokenizer file on first use. The test guard blocks network, so the file is fetched here,
       # in a plain step, and cached; the tests then read it from TIKTOKEN_CACHE_DIR.
       - name: Cache the tokenizer file
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ runner.temp }}/tiktoken
           key: tiktoken-cl100k-${{ hashFiles('requirements-pipelines.txt') }}

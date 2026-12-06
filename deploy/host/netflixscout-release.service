@@ -1,0 +1,13 @@
+# Installed as /etc/systemd/system/netflixscout-release.service (by the owner, once). One release check.
+# Runs as root: it calls docker and writes under /srv/netflixscout. Reads the optional DOMAIN from /etc/netflixscout/pull.env.
+[Unit]
+Description=NetflixScout release check (pull the release manifest from GHCR, deploy digests)
+Wants=docker.service network-online.target
+After=docker.service network-online.target
+RequiresMountsFor=/srv/data
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/netflixscout/pull.env
+ExecStart=/srv/netflixscout/bin/pull_release.sh
+TimeoutStartSec=45min

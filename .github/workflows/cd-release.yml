@@ -1,15 +1,20 @@
 name: cd-release
 
-# Builds the backend and frontend images for the Oracle VM (ARM), pushes them to GHCR with the commit tag, and deploys
-# them over SSH with scripts/deploy_remote.sh (healthcheck and rollback on the VM).
+# Pull-based delivery of NetflixScout (plan: DEPLOYMENT_HETZNER_PLAN.md, section 33).
+#
+# This workflow NEVER connects to the VM: no SSH, no deploy key, no host key. It:
+#   1. builds the backend and the frontend for linux/amd64 and pushes them to GHCR with the commit tag;
+#   2. takes the digests Docker reports for those pushes;
+#   3. writes the release manifest (/release.json: commit, digests) and the deploy bundle (compose file, deploy script);
+#   4. pushes the release image ghcr.io/182marco/netflixscout-release:prod (and :sha-<commit>), FROM scratch.
+# The VM reads the release image with READ-ONLY credentials and deploys the digests it names (scripts/pull_release.sh, timer).
 #
 # OFF until the repository variable CD_ENABLED is 'true'. Runs after a green ci-tests on main, or by hand.
-# The deploy job waits for approval in the `production` environment (required reviewers, set in GitHub).
 #
-# Needed in GitHub before it can deploy:
-#   variables (repository): CD_ENABLED, DOMAIN, DEPLOY_HOST, DEPLOY_USER, VUE_APP_TMDB_BASE_URL, VUE_APP_TMDB_API_KEY
-#   secrets (environment production): DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS
+# Needed in GitHub before it runs:
+#   variables (repository): CD_ENABLED, VUE_APP_TMDB_BASE_URL, VUE_APP_TMDB_API_KEY, DOMAIN (only for the frontend build)
 # VUE_APP_* values are read at build time and end up in the public JavaScript bundle: they are not secrets.
+# The only credential used is GITHUB_TOKEN, with packages: write, for this run.
 
 on:
   workflow_run:
@@ -23,65 +28,66 @@ permissions:
 
 concurrency:
   group: cd-release
-  # a deploy in progress is never cancelled half way
+  # a release in progress is never cancelled half way
   cancel-in-progress: false
 
 jobs:
-  build:
+  release:
     if: >-
       vars.CD_ENABLED == 'true' &&
       (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
-    # arm64 runner: the Oracle Always Free VM is Ampere (ARM), and this avoids emulating it
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
       packages: write
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           # the commit that ci-tests tested, not the head of main at the moment of the run
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
-      - id: tag
+      - id: meta
         env:
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-        run: echo "tag=sha-${SHA::12}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "commit=$SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${SHA::12}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push the backend
-        uses: docker/build-push-action@v6
+        id: backend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
         with:
           context: .
-          platforms: linux/arm64
+          platforms: linux/amd64
           push: true
-          tags: ghcr.io/182marco/netflixscout-backend:${{ steps.tag.outputs.tag }}
+          tags: ghcr.io/182marco/netflixscout-backend:${{ steps.meta.outputs.tag }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           repository: 182Marco/marco-m-netflix
           path: marco-m-netflix
           persist-credentials: false
 
       - name: Build and push the frontend
-        uses: docker/build-push-action@v6
+        id: frontend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
         with:
           context: marco-m-netflix
-          platforms: linux/arm64
+          platforms: linux/amd64
           push: true
-          tags: ghcr.io/182marco/marco-m-netflix:${{ steps.tag.outputs.tag }}
+          tags: ghcr.io/182marco/marco-m-netflix:${{ steps.meta.outputs.tag }}
           build-args: |
             VUE_APP_CHAT_API_URL=https://${{ vars.DOMAIN }}/api
             VUE_APP_TMDB_BASE_URL=${{ vars.VUE_APP_TMDB_BASE_URL }}
@@ -89,46 +95,30 @@ jobs:
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    environment: production
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
+      - name: Write the release manifest and the deploy bundle
+        env:
+          COMMIT: ${{ steps.meta.outputs.commit }}
+          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
+          FRONTEND_DIGEST: ${{ steps.frontend.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$BACKEND_DIGEST" && test -n "$FRONTEND_DIGEST"
+          rm -rf release && mkdir -p release/scripts
+          python3 scripts/release_manifest.py create --commit "$COMMIT" \
+            --backend "ghcr.io/182marco/netflixscout-backend@$BACKEND_DIGEST" \
+            --frontend "ghcr.io/182marco/marco-m-netflix@$FRONTEND_DIGEST" \
+            --out release/release.json
+          cp docker-compose.prod.yml release/
+          cp scripts/deploy_remote.sh release/scripts/
+          # the manifest must be accepted by the same validator the VM runs, before anything is pushed
+          python3 scripts/release_manifest.py validate release/release.json
+
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          persist-credentials: false
-
-      - name: Prepare the SSH key and the host key
-        env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-
-      - name: Copy the deploy files to the VM
-        env:
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
-        run: |
-          tar -cf - docker-compose.prod.yml deploy/Caddyfile scripts/deploy_remote.sh |
-            ssh -i ~/.ssh/deploy_key -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=yes \
-              "$DEPLOY_USER@$DEPLOY_HOST" \
-              "mkdir -p /srv/netflixscout/app && tar -xf - -C /srv/netflixscout/app"
-
-      - name: Deploy, check the site and roll back on failure
-        env:
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
-          DOMAIN: ${{ vars.DOMAIN }}
-          TAG: ${{ needs.build.outputs.tag }}
-        run: |
-          ssh -i ~/.ssh/deploy_key -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" \
-            "DOMAIN='$DOMAIN' bash /srv/netflixscout/app/scripts/deploy_remote.sh '$TAG'"
+          context: .
+          file: deploy/release/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/182marco/netflixscout-release:prod
+            ghcr.io/182marco/netflixscout-release:${{ steps.meta.outputs.tag }}
