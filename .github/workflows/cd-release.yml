@@ -65,7 +65,7 @@ jobs:
 
       - name: Build and push the backend
         id: backend
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           platforms: linux/amd64
@@ -82,7 +82,7 @@ jobs:
 
       - name: Build and push the frontend
         id: frontend
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: marco-m-netflix
           platforms: linux/amd64
@@ -113,7 +113,7 @@ jobs:
           # the manifest must be accepted by the same validator the VM runs, before anything is pushed
           python3 scripts/release_manifest.py validate release/release.json
 
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           file: deploy/release/Dockerfile
