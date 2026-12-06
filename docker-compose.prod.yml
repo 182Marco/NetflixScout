@@ -57,6 +57,8 @@ services:
     environment:
       VECTORSTORE_QDRANT_URL: http://qdrant:6333
       CINEMA_DB_PATH: /app/cinema_db/data/cinema.v4.candidate6.sqlite3
+      # il frontend su GitHub Pages (HTTPS, base /marco-m-netflix/) chiama il backend da questa origine
+      WEB_API_CORS_ORIGINS: https://182marco.github.io
     volumes:
       - /srv/data/netflixscout/cinema/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro
     networks:
