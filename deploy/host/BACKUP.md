@@ -9,6 +9,7 @@ Nessuna rotazione o cancellazione automatica: la pulizia è manuale, con antepri
 |---|---|---|---|
 | Qdrant: `wikipedia_films_it_v3`, `wikipedia_series_it_v1` | `/srv/data/netflixscout/qdrant_storage` | circa 2,0 GB su disco (dato del handoff, da ricontrollare) | i vettori sono in RAM e su disco; si salva con lo snapshot |
 | Database cinema `cinema.v4.candidate6.sqlite3` | `/srv/data/netflixscout/cinema/` | circa 1,04 GiB | file immutabile fra una build e l'altra: basta il digest |
+| Archivio delle chat `archive.sqlite3` | `/srv/data/netflixscout/archive/` | piccolo (50 chat, solo testo) | scritto dal backend a ogni turno: copia con `sqlite3 archive.sqlite3 ".backup COPIA.sqlite3"` (a caldo) |
 | Manifest di rilascio e stato | `/srv/netflixscout/state/current.env`, `deploy.env` | pochi KB | contengono digest, non segreti |
 | File con segreti | `/etc/netflixscout/pull.env`, `/srv/netflixscout/.env`, `/srv/netflixscout/edge/edge.env` | pochi KB | **solo cifrati**, mai in chiaro su un supporto esterno |
 
@@ -17,6 +18,7 @@ Totale per una copia completa: circa 3,1 GB (dati) + poche decine di KB (configu
 ## 2. Frequenza e conservazione proposte
 - **Qdrant**: snapshot settimanale (online, vedi sezione 3) e uno prima di ogni cambio di collezione.
 - **Cinema**: copia alla build e controllo del digest (`sha256sum`) una volta a settimana.
+- **Archivio chat**: copia settimanale con `sqlite3 … ".backup"` (a caldo, anche mentre il backend scrive).
 - **Configurazione e manifest**: a ogni rilascio (il manifest è già versionato con il tag).
 - **Segreti**: una volta, cifrati, e a ogni modifica. Mai nel repository.
 - **Conservazione**: 4 snapshot settimanali + 1 mensile. Il calcolo: 4 × 3,1 GB + 1 × 3,1 GB ≈ 16 GB fuori dal server

@@ -35,6 +35,8 @@ Il validatore sul server (`bin/release_manifest.py`) è quello installato qui, *
   ```
 - Le directory del Volume (`/srv/data/netflixscout/qdrant_storage`, `/srv/data/netflixscout/cinema`) devono **già esistere** con
   i file copiati dalla macchina locale (vedi piano 32.6). Il mount script non le crea.
+- L'archivio delle chat (`/srv/data/netflixscout/archive`) va creato **una volta**, di proprietà dell'utente del container
+  (uid 10001), altrimenti il backend non riesce a scrivere il file SQLite: `sudo install -d -o 10001 -g 10001 /srv/data/netflixscout/archive`.
 
 ## 3. Rete e proxy condiviso
 ```

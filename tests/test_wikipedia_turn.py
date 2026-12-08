@@ -6,6 +6,9 @@ reads `.env`.
 """
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
+
 import json
 import re
 import urllib.request
@@ -79,7 +82,7 @@ def _bot(script=SCRIPT, *, handler=None, default_language="it"):
 
 
 def _events(bot):
-    with TestClient(create_app(WebApiSettings(), bot, client=object())) as client:  # type: ignore[arg-type]
+    with TestClient(create_app(WebApiSettings(archive_path=str(Path(tempfile.mkdtemp(prefix="archive-")) / "archive.sqlite3")), bot, client=object())) as client:  # type: ignore[arg-type]
         conversation = client.post("/conversations").json()["conversation_id"]
         response = client.post(f"/conversations/{conversation}/messages", json={"content": "parlami della carriera di Park Chan-wook"})
     assert response.status_code == 200

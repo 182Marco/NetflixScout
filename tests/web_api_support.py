@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import threading
+from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -82,6 +84,8 @@ def bot_app(orchestrator: FakeOrchestrator) -> dict[str, Any]:
 
 def make_client(orchestrator: FakeOrchestrator, **settings: Any) -> TestClient:
     """A client of the real web_api app on a fake bot. Use it as a context manager (lifespan)."""
+    # Each client gets its own archive file, never the one under data/.
+    settings.setdefault("archive_path", str(Path(tempfile.mkdtemp(prefix="archive-")) / "archive.sqlite3"))
     app = create_app(WebApiSettings(**settings), bot_app(orchestrator), client=object())  # type: ignore[arg-type]
     return TestClient(app)
 
