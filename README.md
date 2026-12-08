@@ -372,7 +372,7 @@ The workflows are in `.github/workflows/` and run on every push and pull request
 - `ci-security.yml`: `pip-audit` on the pinned requirements and `gitleaks` over the whole history (`.gitleaks.toml` allowlists the placeholder credentials of three test fixtures). Also runs every Monday.
 - `dependabot.yml`: weekly update pull requests for pip, GitHub Actions and Docker.
 
-- `cd-release.yml`: builds the backend and the frontend for `linux/amd64`, pushes them to GHCR by commit and writes a release manifest with their digests. It never connects to a server. It runs only when the repository variable `CD_ENABLED` is `true` (it is not set yet).
+- `cd-release.yml`: builds the backend and the frontend for `linux/amd64`, pushes them to GHCR by commit and writes a release manifest with their digests. It never connects to a server. It runs only when the repository variable `CD_ENABLED` is `true` (set since 2026-12-08, to stay on). It starts automatically after a green `ci-tests` on `main`, or by hand from `main` only (a dispatch from another branch ends in `refuse-branch`, before any build). Every release waits for the approval of the `production` environment. Runbook: `deploy/RUNBOOK.md`.
 - `scripts/check_action_pins.py`: reports every GitHub Action that is not pinned to a full commit SHA. Today it reports 18 references as not pinned (versions by tag): pinning them needs the SHAs, to be read from GitHub when the owner approves it.
 
 The only secret the workflows use is the built-in `GITHUB_TOKEN` (with `packages: write` in the release job). The frontend build receives no TMDb key: the key is read by the backend from its own environment.
