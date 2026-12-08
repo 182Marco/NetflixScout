@@ -1,7 +1,8 @@
 # Installazione sul VM (NetflixScout + edge condiviso), da fare UNA volta dal proprietario
 
-Stato: **preparazione**. Nulla di questo è stato eseguito su Hetzner. Ogni passo è un'operazione sul server o su GitHub e richiede
-l'autorizzazione del proprietario. Il piano complessivo è in `DEPLOYMENT_HETZNER_PLAN.md` sezioni 32–33.
+Stato: **eseguito**. Il server è in produzione dal 2026-12-06 (NetflixScout) e il Caddy condiviso con Foodsy è attivo dal 2026-12-08.
+Questo file resta la procedura di installazione, nell'ordine in cui è stata seguita. Lo stato corrente è in `deploy/RUNBOOK.md`.
+Il piano complessivo è in `DEPLOYMENT_HETZNER_PLAN.md` sezioni 32–33 (documento locale del proprietario).
 
 ## 0. Prerequisiti
 - Server Hetzner in `hel1`, tipo da confermare (vedi piano 32: 8 GB è l'obiettivo), Ubuntu 24.04, Docker Engine con Compose v2 recente

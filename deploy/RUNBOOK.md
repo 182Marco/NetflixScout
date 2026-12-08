@@ -74,3 +74,20 @@ Il server (`root`, SSH) esegue già il timer. Verifiche da fare dopo ogni rilasc
 - Non eseguire `docker compose down`, `down -v`, `docker volume rm` o `docker image prune`.
 - Non stampare `.env`, `.env.bak-*` o l'output di `docker inspect` sui campi di ambiente.
 - Non modificare Qdrant (`netflixscout-qdrant-1`) né Northflank.
+
+## 7. Servizi pubblici e persistenza (2026-12-08)
+
+| Servizio | Dove | Verificato |
+|---|---|---|
+| Backend API | `https://37-27-199-103.sslip.io/api` (Caddy → `ns-backend:8000`, solo `/api/*`) | `/api/health` 200 `{"status":"ok"}` |
+| Readiness | `https://37-27-199-103.sslip.io/api/ready` | `status` `ready`, `film_index` e `series_index` `green` (41.138 e 101.706 punti), `cinema_db` ok |
+| Frontend (VM) | `https://37-27-199-103.sslip.io/` (Caddy → `ns-frontend:80`) | 200 |
+| Frontend (Pages) | `https://182marco.github.io/marco-m-netflix/` (chiama il backend sull'URL sopra) | 200 |
+| Qdrant | rete Docker interna, nessuna porta pubblica; storage `/srv/data/netflixscout/qdrant_storage` (Volume) | `green` nelle collezioni, §3 |
+| Copia cinema | `/srv/data/netflixscout/cinema/cinema.v4.candidate6.sqlite3`, montata in sola lettura nel backend | `cinema_db` ok in `/api/ready` |
+| Secret | `/srv/netflixscout/.env` (sistema, 600), mai sul Volume | §5 |
+
+- **Caddy condiviso con Foodsy** (`deploy/edge/Caddyfile.shared`, progetto `edge`): il sito Foodsy è `https://foodsy.37-27-199-103.sslip.io`. Un restart o una ricreazione di `edge-caddy-1` tocca entrambi i siti; i deploy di NetflixScout non lo ricreano.
+- **Pulizia Docker**: `docker image prune -f` è stato eseguito una volta il 2026-12-08 sul server (solo immagini senza tag e non usate, dopo il cutover Foodsy). Restano le immagini di rollback indicate in §4. Il divieto generico di §6 resta valido: nessun `prune` senza verificare prima i digest di rollback.
+- **Backup**: il progetto in `deploy/host/BACKUP.md` non è ancora implementato. Sul server non risulta alcun timer o job di backup oltre ai due timer di release.
+
