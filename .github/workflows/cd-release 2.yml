@@ -1,0 +1,136 @@
+name: cd-release
+
+# Pull-based delivery of NetflixScout (plan: DEPLOYMENT_HETZNER_PLAN.md, section 33).
+#
+# This workflow NEVER connects to the VM: no SSH, no deploy key, no host key. It:
+#   1. builds the backend and the frontend for linux/amd64 and pushes them to GHCR with the commit tag;
+#   2. takes the digests Docker reports for those pushes;
+#   3. writes the release manifest (/release.json: commit, digests) and the deploy bundle (compose file, deploy script);
+#   4. pushes the release image ghcr.io/182marco/netflixscout-release:prod (and :sha-<commit>), FROM scratch.
+# The VM reads the release image with READ-ONLY credentials and deploys the digests it names (scripts/pull_release.sh, timer).
+#
+# OFF until the repository variable CD_ENABLED is 'true'. Runs after a green ci-tests on main, or by hand.
+#
+# Needed in GitHub before it runs:
+#   variables (repository): CD_ENABLED, DOMAIN (only for the frontend build: the public address of the backend)
+# The frontend gets no TMDb key at build time: TMDb calls go through the backend proxy (web_api/tmdb_proxy.py).
+# The only credential used is GITHUB_TOKEN, with packages: write, for this run.
+
+on:
+  workflow_run:
+    workflows: [ci-tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-release
+  # a release in progress is never cancelled half way
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      vars.CD_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # the owner approves every release here: GitHub holds the job until a required reviewer of this environment
+    # approves it (the environment must have required reviewers: Settings > Environments > production)
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          # the commit that ci-tests tested, not the head of main at the moment of the run
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      # Fails before anything is built or pushed when DOMAIN is missing or malformed. Without it the frontend build
+      # argument would be "https:///api": not empty, so config.js would not fall back, and a broken bundle would ship.
+      - name: Check DOMAIN
+        env:
+          DOMAIN: ${{ vars.DOMAIN }}
+        run: |
+          if ! [[ "$DOMAIN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]]; then
+            echo "repository variable DOMAIN is missing or not a host name (for example netflixscout.example.org): no release" >&2
+            exit 1
+          fi
+
+      - id: meta
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          echo "commit=$SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3.12.0
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the backend
+        id: backend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/182marco/netflixscout-backend:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          repository: 182Marco/marco-m-netflix
+          path: marco-m-netflix
+          persist-credentials: false
+
+      - name: Build and push the frontend
+        id: frontend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
+        with:
+          context: marco-m-netflix
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/182marco/marco-m-netflix:${{ steps.meta.outputs.tag }}
+          build-args: |
+            VUE_APP_CHAT_API_URL=https://${{ vars.DOMAIN }}/api
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Write the release manifest and the deploy bundle
+        env:
+          COMMIT: ${{ steps.meta.outputs.commit }}
+          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
+          FRONTEND_DIGEST: ${{ steps.frontend.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$BACKEND_DIGEST" && test -n "$FRONTEND_DIGEST"
+          rm -rf release && mkdir -p release/scripts
+          python3 scripts/release_manifest.py create --commit "$COMMIT" \
+            --backend "ghcr.io/182marco/netflixscout-backend@$BACKEND_DIGEST" \
+            --frontend "ghcr.io/182marco/marco-m-netflix@$FRONTEND_DIGEST" \
+            --out release/release.json
+          cp docker-compose.prod.yml release/
+          cp scripts/deploy_remote.sh release/scripts/
+          # the manifest must be accepted by the same validator the VM runs, before anything is pushed
+          python3 scripts/release_manifest.py validate release/release.json
+
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
+        with:
+          context: .
+          file: deploy/release/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/182marco/netflixscout-release:prod
+            ghcr.io/182marco/netflixscout-release:${{ steps.meta.outputs.tag }}
