@@ -38,6 +38,9 @@ jobs:
       (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # the owner approves every release here: GitHub holds the job until a required reviewer of this environment
+    # approves it (the environment must have required reviewers: Settings > Environments > production)
+    environment: production
     permissions:
       contents: read
       packages: write

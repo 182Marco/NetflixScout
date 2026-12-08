@@ -1,5 +1,7 @@
 # Analisi delle risorse per la VM Oracle Always Free
 
+> **Correzione (2026-12-06):** nella configurazione «B, circa 2 CPU» il backend aveva **0,4 CPU** e Qdrant 1,6 (`docker update --cpus` sui due container, verificato nel cgroup `20000`/`40000` su 100000), non 2 CPU. La prova non dimostra che 2 vCPU interi bastino per il backend; il dato utile è il confronto tra 0,2 e 0,4 CPU sul backend. Il progetto Oracle non è più quello in corso (la destinazione è Hetzner CPX22). Il rischio di timeout di `/ready` con poca CPU resta reale e va verificato sul server; vedi `DEPLOYMENT_HETZNER_STORICO_TEST_2026-12-06.md` §3.1–3.3.
+
 Data delle misure: 2026-12-05. Obiettivo: decidere se NetflixScout regge su 1 OCPU con 6 GB di RAM, oppure se conviene 2 OCPU.
 
 ## Esito in breve

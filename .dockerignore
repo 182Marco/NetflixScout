@@ -6,6 +6,11 @@
 .env.*
 !.env.example
 
+# internal planning, agent instructions and CI definitions: the images are public on GHCR, these stay out of them
+.claude/
+.github/
+AGENTS.md
+
 # local environments and caches
 .venv/
 venv/
