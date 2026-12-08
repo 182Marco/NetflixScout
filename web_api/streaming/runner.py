@@ -105,7 +105,8 @@ async def _run_turn(
         deliver(sub, EVENT_TURN_START, start.model_dump())
         observer = WebObserver(thread_emitter(asyncio.get_running_loop(), sub, streamed))
         turn = await asyncio.to_thread(
-            handle_query, bot_app, content, conv.history, client, observer, final_output(), resolution.preferences
+            handle_query, bot_app, content, conv.history, client, observer, final_output(), resolution.preferences,
+            last_blocked=conv.last_blocked,
         )
     except asyncio.CancelledError:
         failure = (EVENT_ERROR, ErrorEvent(code=ERROR_INTERNAL, message="The server is stopping.").model_dump())
@@ -117,7 +118,8 @@ async def _run_turn(
         # (before the stream closes, so that a client refreshing its list on `done` finds the chat).
         now = utc_now_iso()
         exchange: Exchange | None = (now, turn.query, turn.answer.strip()) if turn and not turn.blocked else None
-        committed = finish_turn(conv, turn.history if turn else None, time.monotonic(), exchange)
+        blocked = (turn.query, turn.answer.strip()) if turn and turn.blocked else None
+        committed = finish_turn(conv, turn.history if turn else None, time.monotonic(), exchange, blocked)
         if committed and exchange is not None and archive is not None:
             archive_turn(archive, conv, now)
         _close_stream(sub, turn, failure, "".join(streamed))

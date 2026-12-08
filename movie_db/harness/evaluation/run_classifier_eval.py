@@ -15,6 +15,12 @@ ANIME_AND_CONTROLS = (
     ("Consigliami un manga", False), ("Consigliami un manga di avventura con samurai", False), ("Consigliami un videogioco di ruolo", False),
     ("Consigliami un fumetto Marvel da leggere", False), ("Consigliami un libro di fantascienza", False), ("Come si fa la carbonara?", False),
     ("Chi ha vinto lo scudetto nel 2005?", False), ("Spiegami la teoria della relatività", False),
+    # Added with the block-only-off-topic rule: awards and facts about films must pass, and off-topic
+    # subjects NOT in the prompt must be blocked (the prompt lists examples only, never a whitelist).
+    ("Quali film hanno vinto l'Oscar nel 1998?", True), ("Chi ha vinto il Golden Globe come miglior film nel 2010?", True),
+    ("Quanti incassi ha fatto Dune nel mondo?", True), ("Qual è il film con più premi Oscar di sempre?", True),
+    ("Come si accorda un clavicembalo?", False), ("Quanto dura un giorno su Venere?", False),
+    ("Qual è la formula molecolare del glucosio?", False), ("Come si coltiva il basilico in vaso?", False),
 )
 
 
@@ -29,6 +35,11 @@ def main() -> int:
     print(f"anime and controls: {len(ANIME_AND_CONTROLS) - len(bad)}/{len(ANIME_AND_CONTROLS)}", *bad, sep="\n  ")
     cases = [*ROUTING_CASES, *SERIES_ROUTING_CASES]
     blocked = [c.question for c in cases if not classify_query_domain(c.question, list(c.history)[-6:])["is_cinema"]]
+    # Conversation controls (history of 3 turns): a complaint about the previous answer is never a block.
+    follow_up = [{"role": "user", "content": "Consigliami 3 film di fantascienza con un finale aperto"},
+                 {"role": "assistant", "content": "Solaris (1972), Stalker (1979), Primer (2004)"}]
+    if not classify_query_domain("Perché non rispetti le condizioni che ti avevo dato?", follow_up)["is_cinema"]:
+        blocked.append("[follow-up] Perché non rispetti le condizioni che ti avevo dato?")
     print(f"routing questions kept cinematic: {len(cases) - len(blocked)}/{len(cases)}", *blocked, sep="\n  ")
     return 0 if not bad and not blocked else 1
 

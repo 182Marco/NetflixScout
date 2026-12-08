@@ -550,8 +550,9 @@ CONFIG = {
         # YouTube limits, the API spend limit.
         "max_tool_calls_per_turn": 10,
         "memory_window_size": 12,
-        # Last history messages shown to the domain classifier, so follow-ups are not blocked.
-        "classifier_context_messages": 2,
+        # Last history messages shown to the domain classifier (real user/assistant turns), so that a
+        # follow-up such as "why did you not respect my conditions?" can be read against the request.
+        "classifier_context_messages": 6,
         "allowed_tools": ["rag_search", "tmdb_search", "youtube_search", "wikipedia_search", "omdb_search", "tvmaze_search", "wikidata_search", "cinema_sql", "series_rag_search"],
         # Routing rules that exist only while their tool is registered (feature flag `cinema_db.enabled`): the prompt of a disabled tool is the old one.
         "tool_rules": {"cinema_sql": CINEMA_SQL_ROUTING_RULE, "series_rag_search": SERIES_RAG_ROUTING_RULE},
@@ -806,8 +807,13 @@ def handle_query(
     observer: TurnObserver | None = None,
     final_output: dict[str, Any] | None = None,
     preferences: Any | None = None,
+    last_blocked: tuple[str, str] | None = None,
 ) -> TurnResult:
     """Answer one query and record every step. Never prints: output is up to presenters/.
+
+    `last_blocked` (query, refusal) of the previous turn when the classifier blocked it: it is shown
+    to the classifier only, so that "riprova" or "perché?" after a refusal can be read. It never
+    reaches the planner's history.
 
     `final_output` is set by the web entry point only (`web_lists.final_output()`): the final
     answer call then also returns the list references (`TurnResult.item_refs`).
@@ -824,8 +830,11 @@ def handle_query(
     recorder = _TurnRecorder(observer or NullObserver())
 
     context_size = runtime_config["orchestrator"].get("classifier_context_messages", 0)
+    context = history[-context_size:] if context_size else []
+    if last_blocked:
+        context = [*context, {"role": "user", "content": last_blocked[0]}, {"role": "assistant", "content": last_blocked[1]}]
     turn_started = time.monotonic()
-    classification = classify_query_domain(query, history[-context_size:] if context_size else [])
+    classification = classify_query_domain(query, context)
     classifier_ms = int((time.monotonic() - turn_started) * 1000)
     language = classification["language"]
     recorder.step(TraceStep(kind=STEP_CLASSIFICATION, title="Classificazione", data=dict(classification)))
@@ -1005,6 +1014,7 @@ def run_terminal_chat() -> None:
     app = build_ready_app_or_exit()
 
     history: list[dict[str, str]] = []
+    last_blocked: tuple[str, str] | None = None
     openai_client = OpenAI()
     terminal.print_header()
 
@@ -1016,9 +1026,12 @@ def run_terminal_chat() -> None:
             terminal.print_goodbye()
             break
 
-        turn = handle_query(app, query, history, openai_client, observer=terminal.TerminalObserver())
+        turn = handle_query(
+            app, query, history, openai_client, observer=terminal.TerminalObserver(), last_blocked=last_blocked,
+        )
         present(turn, OutputChannel.terminal, streamed=True)
         history = turn.history
+        last_blocked = (turn.query, turn.answer.strip()) if turn.blocked else None
 
 
 def main() -> None:

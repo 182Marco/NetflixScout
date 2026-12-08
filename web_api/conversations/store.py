@@ -33,6 +33,8 @@ class Conversation:
     turns_completed: int = 0
     # The raw, never compacted exchanges: role, content, created_at. The archive is written from it.
     transcript: list[dict[str, str]] = field(default_factory=list)
+    # The last turn the classifier blocked (query, refusal), shown to the classifier only; never in history.
+    last_blocked: tuple[str, str] | None = None
 
 
 @dataclass
@@ -79,7 +81,13 @@ def begin_turn(conv: Conversation, now: float) -> int:
     return conv.turns_completed + 1
 
 
-def finish_turn(conv: Conversation, history: History | None, now: float, exchange: Exchange | None = None) -> bool:
+def finish_turn(
+    conv: Conversation,
+    history: History | None,
+    now: float,
+    exchange: Exchange | None = None,
+    blocked: tuple[str, str] | None = None,
+) -> bool:
     """The one place that ends a turn: commit `history` (None: leave it as it was) and free the
     conversation. `exchange` (the raw user text and the final answer) is appended to the transcript
     only together with a committed history. Called when the work is really over, whether or not a
@@ -87,6 +95,7 @@ def finish_turn(conv: Conversation, history: History | None, now: float, exchang
     committed = history is not None
     if history is not None:
         conv.history = history
+        conv.last_blocked = blocked
         conv.turns_completed += 1
         if exchange is not None:
             created_at, query, answer = exchange

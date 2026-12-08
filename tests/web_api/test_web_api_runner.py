@@ -123,7 +123,7 @@ def test_an_error_commits_nothing_and_frees_the_conversation() -> None:
 def test_the_turn_is_committed_exactly_once(monkeypatch) -> None:
     commits = []
     real = runner.finish_turn
-    monkeypatch.setattr(runner, "finish_turn", lambda conv, history, now, exchange=None: (commits.append(history), real(conv, history, now, exchange)))
+    monkeypatch.setattr(runner, "finish_turn", lambda conv, history, now, exchange=None, blocked=None: (commits.append(history), real(conv, history, now, exchange, blocked)))
     store, conv, app = _setup(FakeOrchestrator("Ok."))
 
     async def scenario() -> None:
