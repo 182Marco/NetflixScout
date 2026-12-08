@@ -64,3 +64,18 @@ Data: 2026-12-08. Piano: `CI_CD_IMPLEMENTATION_PLAN.md`.
 2. Verifiche: `docker ps`, `curl https://DOMAIN/api/health`, versione (`/srv/netflixscout/state/current.env`), Qdrant e Caddy con stesso ID/creazione di prima, una domanda RAG reale.
 3. Rollback: con una baseline registrata dopo il primo deploy riuscito, un digest inesistente forza il ramo di rollback di `deploy_remote.sh` (pull fallito → ripristino dei digest precedenti) senza modificare codice.
 4. Abilitare il timer: `systemctl enable --now netflixscout-release.timer`.
+
+## PRIMO DEPLOY AUTOMATICO — esito (2026-12-08, 15:14 UTC)
+
+- **Credenziali**: `/root/.docker` 700, `/root/.docker/config.json` 600, login `ghcr.io` presente (contenuto mai letto). Pull di `netflixscout-release:prod`, `netflixscout-backend:sha-0e3083ed5e74`, `marco-m-netflix:sha-0e3083ed5e74` riuscito.
+- **Manifest**: commit `0e3083ed5e7419c315cbea685f19351effc2b72c`, digest backend `sha256:bb54fffd…`, frontend `sha256:6f418363…`; validato con `/srv/netflixscout/bin/release_manifest.py`. Compose nella release identico a quello in esecuzione.
+- **Baseline per rollback** prima del deploy: `state/current.env` = `baseline-tmdb-proxy-fcdf778` (backend `netflixscout-backend:tmdb-proxy-fcdf778`, frontend digest della release: il frontend non girava prima). Sostituita dal deploy riuscito.
+- **Deploy**: `systemctl start netflixscout-release.service` → `deploy ok: sha-0e3083ed5e74`. Backend ricreato (digest), frontend creato e avviato, **Qdrant NON ricreato** (`Running`, avviato il 2026-12-06 12:46), Caddy e Foodsy NON toccati (avviati 2026-12-07).
+- **Stato dopo il deploy**: `netflixscout-backend-1` healthy, 0 riavvii, immagine `…@sha256:bb54fffd…`; `netflixscout-frontend-1` healthy; `netflixscout-qdrant-1` healthy; `edge-caddy-1` up; `foodsy-app-1` e `foodsy-db-1` healthy.
+- **Endpoint pubblici**: `https://37-27-199-103.sslip.io/api/ready` 200 (film_index 41.138 punti verde, series_index 101.706 punti verde, cinema_db ok); `/api/health` 200; `https://37-27-199-103.sslip.io/` 200; Foodsy `/` 200.
+- **Dati**: volume `/srv/data/netflixscout/qdrant_storage` 1,6 GB presente, `cinema/` presente; nessun volume o backup toccato.
+- **Timer**: `netflixscout-release.timer` ABILITATO e attivo (OnBootSec 3 min, OnUnitActiveSec 5 min). Secondo controllo manuale: «up to date: 0e3083ed… is running», nessun riavvio. Prossima esecuzione: 15:20 UTC.
+- **Non testato (costi/rischio)**: chat RAG con chiamate OpenAI (da autorizzare); rollback forzato (vedi runbook §5).
+- **Rollback**: target ora = `sha-0e3083ed5e74` (registrato in `current.env`); baseline manuale `tmdb-proxy-fcdf778` ancora presente.
+- **Problemi noti**: il runbook §2 diceva di rendere i pacchetti pubblici: sbagliato per la decisione in vigore (privati), corretto. Documentazione di `INSTALL.md` già coerente.
+- **Prossimo passo**: autorizzare (o no) il test RAG con una domanda; poi test di rollback in finestra presidiata; poi la prima release successiva (un push su `main` con CI verde + approvazione) per verificare l'aggiornamento automatico reale.
