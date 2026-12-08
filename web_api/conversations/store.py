@@ -11,6 +11,8 @@ import uuid
 from dataclasses import dataclass, field
 
 History = list[dict[str, str]]
+# One finished exchange for the archive: (created_at, user text, final answer text).
+Exchange = tuple[str, str, str]
 
 
 class ConversationNotFound(Exception):
@@ -29,6 +31,8 @@ class Conversation:
     history: History = field(default_factory=list)
     busy: bool = False
     turns_completed: int = 0
+    # The raw, never compacted exchanges: role, content, created_at. The archive is written from it.
+    transcript: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -75,14 +79,22 @@ def begin_turn(conv: Conversation, now: float) -> int:
     return conv.turns_completed + 1
 
 
-def finish_turn(conv: Conversation, history: History | None, now: float) -> None:
+def finish_turn(conv: Conversation, history: History | None, now: float, exchange: Exchange | None = None) -> bool:
     """The one place that ends a turn: commit `history` (None: leave it as it was) and free the
-    conversation. Called when the work is really over, whether or not a client is still listening."""
+    conversation. `exchange` (the raw user text and the final answer) is appended to the transcript
+    only together with a committed history. Called when the work is really over, whether or not a
+    client is still listening. Returns whether the history was committed."""
+    committed = history is not None
     if history is not None:
         conv.history = history
         conv.turns_completed += 1
+        if exchange is not None:
+            created_at, query, answer = exchange
+            conv.transcript.append({"role": "user", "content": query, "created_at": created_at})
+            conv.transcript.append({"role": "assistant", "content": answer, "created_at": created_at})
     conv.busy = False
     conv.last_used = now
+    return committed
 
 
 def delete_conversation(store: ConversationStore, conversation_id: str) -> None:

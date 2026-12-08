@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from openai import OpenAI
 from preferences import Resolution, public_schema, resolve_preferences
 
+from ..archive.store import ArchiveStore
 from ..conversations.store import (
     ConversationStore,
     create_conversation,
@@ -40,6 +41,7 @@ class WebApiState:
 
     settings: WebApiSettings
     store: ConversationStore
+    archive: ArchiveStore
     bot_app: dict[str, Any]
     client: OpenAI
 
@@ -107,7 +109,7 @@ async def send_message(conversation_id: str, body: MessageRequest, request: Requ
     conv = get_conversation(state.store, conversation_id)
     resolution = resolve_preferences(body.preferences)
     _log_preference_issues(conversation_id, resolution)
-    sub = launch_turn(state.store, conv, body.content, state.bot_app, state.client, resolution)
+    sub = launch_turn(state.store, conv, body.content, state.bot_app, state.client, resolution, state.archive)
     return StreamingResponse(
         stream_events(sub, state.settings.heartbeat_seconds),
         media_type="text/event-stream",

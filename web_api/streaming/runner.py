@@ -21,7 +21,9 @@ from presenters.web.observer import EVENT_ANSWER_DELTA, Emit
 from turn import TurnResult
 from web_lists import final_output
 
-from ..conversations.store import Conversation, ConversationStore, begin_turn, finish_turn
+from ..archive.service import archive_turn, utc_now_iso
+from ..archive.store import ArchiveStore
+from ..conversations.store import Conversation, ConversationStore, Exchange, begin_turn, finish_turn
 from ..schemas.events import (
     END,
     ERROR_INTERNAL,
@@ -88,6 +90,7 @@ async def _run_turn(
     bot_app: dict[str, Any],
     client: OpenAI,
     resolution: Resolution,
+    archive: ArchiveStore | None,
 ) -> None:
     streamed: list[str] = []
     turn: TurnResult | None = None
@@ -110,8 +113,13 @@ async def _run_turn(
     except Exception:
         failure = (EVENT_ERROR, ErrorEvent(code=ERROR_TURN_FAILED, message="The turn failed; try again.").model_dump())
     finally:
-        # The one end of the turn: commit what the bot finished, free the conversation.
-        finish_turn(conv, turn.history if turn else None, time.monotonic())
+        # The one end of the turn: commit what the bot finished, free the conversation, then archive it
+        # (before the stream closes, so that a client refreshing its list on `done` finds the chat).
+        now = utc_now_iso()
+        exchange: Exchange | None = (now, turn.query, turn.answer.strip()) if turn and not turn.blocked else None
+        committed = finish_turn(conv, turn.history if turn else None, time.monotonic(), exchange)
+        if committed and exchange is not None and archive is not None:
+            archive_turn(archive, conv, now)
         _close_stream(sub, turn, failure, "".join(streamed))
 
 
@@ -132,13 +140,14 @@ def launch_turn(
     bot_app: dict[str, Any],
     client: OpenAI,
     resolution: Resolution | None = None,
+    archive: ArchiveStore | None = None,
 ) -> Subscription:
     """Start the turn and return its events. Raises `TurnInProgress` if the conversation is busy.
     `resolution` holds the settings of this turn; without it every default applies."""
     turn_number = begin_turn(conv, time.monotonic())
     sub = Subscription()
     task = asyncio.get_running_loop().create_task(
-        _run_turn(sub, store, conv, turn_number, content, bot_app, client, resolution or resolve_preferences(None))
+        _run_turn(sub, store, conv, turn_number, content, bot_app, client, resolution or resolve_preferences(None), archive)
     )
     store.tasks.add(task)
     task.add_done_callback(store.tasks.discard)
