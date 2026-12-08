@@ -28,6 +28,8 @@ URL base di sviluppo: `http://localhost:8000`. La documentazione OpenAPI della p
 | `WEB_API_MAX_CONVERSATIONS` | `200` | oltre questo numero si dimentica la conversazione ferma meno recente |
 | `WEB_API_MAX_MESSAGE_CHARS` | `2000` | lunghezza massima di un messaggio |
 | `WEB_API_HEARTBEAT_SECONDS` | `15` | pausa di silenzio dopo cui lo stream invia una riga di commento |
+| `WEB_API_ARCHIVE_PATH` | `data/archive.sqlite3` | file SQLite dell'archivio delle chat (vedi `archive.md`) |
+| `WEB_API_ARCHIVE_MAX_CHATS` | `50` | chat archiviate in totale; alla successiva si cancella la più vecchia |
 
 CORS ammette `GET`, `POST`, `DELETE` e l'header `Content-Type`.
 
@@ -57,6 +59,9 @@ Errori HTTP (sempre `{"error": {"code", "message"}}`):
 | 422 | `message_too_long` | `content` oltre il massimo |
 
 Gli errori **durante** il turno non sono HTTP (lo stream ha già risposto `200`): arrivano come evento `error`.
+
+Le chat finite sono archiviate e si possono riprendere: `GET /archive/chats`, `GET /archive/chats/{id}`,
+`POST /archive/chats/{id}/resume`, `DELETE /archive/chats/{id}`. Contratto completo in `archive.md`.
 
 ## 3. Come inviare un messaggio
 
@@ -257,7 +262,7 @@ rinviato. Il messaggio è generico (nessun dettaglio interno).
   testo, per ora, non è recuperabile): non reinviarlo.
 - Dopo `error` la cronologia è invariata e il messaggio si può rinviare.
 - Non esiste la cancellazione di un turno in corso.
-- Una conversazione non usata per `WEB_API_CONVERSATION_TTL_SECONDS` viene dimenticata: un `404` richiede di aprirne una nuova.
+- Una conversazione non usata per `WEB_API_CONVERSATION_TTL_SECONDS` viene dimenticata: un `404` richiede di aprirne una nuova, oppure, se era una chat archiviata, di riprenderla con `POST /archive/chats/{id}/resume` (stesso id, vedi `archive.md`).
 
 ## 6. Cosa il frontend deve rispettare
 
