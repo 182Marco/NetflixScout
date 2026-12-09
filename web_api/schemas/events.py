@@ -22,6 +22,9 @@ EventName = Literal["turn_start", "status", "story", "step", "answer_delta", "an
 
 ERROR_TURN_FAILED: Final = "turn_failed"
 ERROR_INTERNAL: Final = "internal_error"
+ERROR_TURN_CANCELLED: Final = "turn_cancelled"
+ERROR_NOT_SAVED: Final = "message_not_saved"  # before the agent: nothing happened, the message can be sent again
+ERROR_REPLY_NOT_SAVED: Final = "reply_not_saved"  # after the turn: history committed in memory, archive write refused
 
 
 class TurnStart(BaseModel):

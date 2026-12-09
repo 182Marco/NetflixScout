@@ -40,6 +40,7 @@ CORS ammette `GET`, `POST`, `DELETE` e l'header `Content-Type`.
 | `POST /conversations` | apre una conversazione | `201 {"conversation_id", "created_at"}` |
 | `POST /conversations/{id}/messages` | invia un messaggio; la risposta è uno **stream SSE** | `200 text/event-stream` |
 | `GET /conversations/{id}` | stato della conversazione | `200 {"conversation_id", "busy", "turns_completed"}` |
+| `POST /conversations/{id}/cancel` | ferma il turno in corso (Stop): vedi §5 | `200 {"conversation_id", "status", "persisted", "answer", "lists", "busy", "turns_completed"}` |
 | `DELETE /conversations/{id}` | chiude la conversazione | `204` |
 | `GET /health` | verifica | `200 {"status": "ok"}` |
 | `GET /ready` | prontezza: Qdrant risponde e le collezioni abilitate hanno punti, il file SQLite abilitato si legge | `200 {"status": "ready", "dependencies"}`; `503 {"status": "not_ready", "dependencies"}` (uno stato per dipendenza, senza indirizzi né messaggi d'errore) |
@@ -246,7 +247,7 @@ Fine del turno riuscito: la cronologia è stata registrata e la conversazione ac
 ```
 
 ### `error`
-Il turno è fallito; `code` è `turn_failed` o `internal_error`. La cronologia **non** è cambiata: lo stesso messaggio può essere
+Il turno è fallito; `code` è `turn_failed`, `internal_error`, `turn_cancelled`, `message_not_saved` o `reply_not_saved` (Stop, vedi §5: in questo caso la cronologia contiene la risposta parziale). La cronologia **non** è cambiata: lo stesso messaggio può essere
 rinviato. Il messaggio è generico (nessun dettaglio interno).
 ```json event=error
 {"code":"turn_failed","message":"The turn failed; try again."}
@@ -261,7 +262,18 @@ rinviato. Il messaggio è generico (nessun dettaglio interno).
   `false` confrontare `turns_completed` con il valore precedente. Se è aumentato il messaggio è stato elaborato (e il suo
   testo, per ora, non è recuperabile): non reinviarlo.
 - Dopo `error` la cronologia è invariata e il messaggio si può rinviare.
-- Non esiste la cancellazione di un turno in corso.
+- **Stop**: `POST /conversations/{id}/cancel`, body `{"turn_id"}` (lo stesso `turn_id`, stringa scelta dal client, inviato in `POST …/messages`).
+  Ferma davvero il turno (il lavoro dell'agente, non solo lo stream): il thread viene interrotto al prossimo evento e il
+  modello smette di scrivere. Il server registra lo scambio: messaggio dell'utente e risposta **parziale** (anche vuota),
+  segnata `interrupted` nell'archivio; la cronologia del modello contiene il parziale (se non vuoto); `turns_completed` +1.
+  Risposta `{"conversation_id", "status", "persisted", "answer", "lists", "busy", "turns_completed"}` con `status`:
+  `cancelled` (fermato), `completed` (il turno era già finito: `answer` è il testo completo e `lists` le stesse schede dell'evento `lists`, come sono nell'archivio; un turno bloccato dà `answer` null e `lists` vuoto, perché il suo scambio non è archiviato), `pending`
+  (il turno non è ancora iniziato, lo Stop è ricordato e si applica appena parte — senza far girare l'agente — oppure
+  sta ancora chiudendo: `busy: true`) o `none`. La chiamata risponde a turno chiuso (al massimo 10 secondi).
+- **Persistenza**: il messaggio dell'utente è scritto nell'archivio **prima** di avviare l'agente; se la scrittura fallisce lo
+  stream contiene solo `error` `message_not_saved` (nulla è successo, si può rinviare). Se fallisce la scrittura della
+  risposta, dopo `answer_end` e `lists` arriva `error` `reply_not_saved` al posto di `done` (la cronologia in memoria è
+  aggiornata, la scrittura si ripara da sola al turno dopo). `persisted: false` nella risposta di Stop dice lo stesso.
 - Una conversazione non usata per `WEB_API_CONVERSATION_TTL_SECONDS` viene dimenticata: un `404` richiede di aprirne una nuova, oppure, se era una chat archiviata, di riprenderla con `POST /archive/chats/{id}/resume` (stesso id, vedi `archive.md`).
 
 ## 6. Cosa il frontend deve rispettare
