@@ -108,3 +108,4 @@ pipelines/wikipedia_*/eval/results/*retrieval.jsonl
 
 # local cinema database and its build outputs (large, reproducible)
 cinema_db/data/
+.claude/plans/hetzner/
