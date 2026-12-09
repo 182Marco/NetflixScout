@@ -54,7 +54,7 @@ def test_the_archive_holds_text_only_not_steps_or_lists() -> None:
         _send(client, chat, "film di Nolan")
         detail = client.get(f"/archive/chats/{chat}").json()
 
-    assert set(detail["messages"][0]) == {"seq", "role", "content", "created_at"}
+    assert set(detail["messages"][0]) == {"seq", "role", "content", "created_at", "interrupted"}
     assert "step" not in str(detail) and "tmdb" not in str(detail).lower()
 
 
@@ -73,15 +73,42 @@ def test_a_failed_turn_is_not_archived() -> None:
         assert client.get("/archive/chats").json()["chats"] == []
 
 
-def test_an_archive_write_failure_does_not_fail_the_turn(monkeypatch) -> None:
+def test_a_refused_question_write_stops_the_turn_before_the_agent_starts(monkeypatch) -> None:
     def broken(self, *args, **kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr(ArchiveStore, "save", broken)
-    with make_client(FakeOrchestrator()) as client:
-        events = _send(client, _open(client), "film di Nolan")
+    orchestrator = FakeOrchestrator()
+    with make_client(orchestrator) as client:
+        chat = _open(client)
+        events = _send(client, chat, "film di Nolan")
+        info = client.get(f"/conversations/{chat}").json()
 
-    assert _names(events)[-3:] == ["answer_end", "lists", "done"]
+    assert _names(events) == ["error"] and events[0][2]["code"] == "message_not_saved"
+    assert orchestrator.calls == [] and info == {**info, "busy": False, "turns_completed": 0}
+
+
+def test_a_refused_answer_write_is_reported_instead_of_done(monkeypatch) -> None:
+    real = ArchiveStore.save
+    calls = []
+
+    def second_fails(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(ArchiveStore, "save", second_fails)
+    with make_client(FakeOrchestrator("Prima.")) as client:
+        chat = _open(client)
+        events = _send(client, chat, "uno")
+        stored = [m["content"] for m in client.get(f"/archive/chats/{chat}").json()["messages"]]
+        _send(client, chat, "due")  # the next write repairs the archive
+        repaired = [m["content"] for m in client.get(f"/archive/chats/{chat}").json()["messages"]]
+
+    assert _names(events)[-3:] == ["answer_end", "lists", "error"] and events[-1][2]["code"] == "reply_not_saved"
+    assert stored == ["uno"]  # the question was stored, the answer was not, and the client was told so
+    assert repaired == ["uno", "Prima.", "due", "Prima."]
 
 
 def test_a_chat_resumes_under_its_own_id_after_a_restart_with_its_history(tmp_path) -> None:

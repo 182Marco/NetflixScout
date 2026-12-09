@@ -213,3 +213,24 @@ def test_a_failing_write_is_logged_and_never_raised(archive: ArchiveStore, monke
     archive_turn(archive, conv, utc_now_iso())  # must not raise
 
     assert "archive write failed" in caplog.text
+
+
+def test_a_file_created_before_the_stop_button_gains_the_interrupted_column(tmp_path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.sqlite3"
+    db = sqlite3.connect(path)
+    db.executescript(
+        "CREATE TABLE archived_chats (chat_id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, turns INTEGER NOT NULL);"
+        "CREATE TABLE archived_messages (chat_id TEXT NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (chat_id, seq));"
+        "INSERT INTO archived_chats VALUES ('a'||'0'*31, 't', 'c', 'u', 1);"
+        "INSERT INTO archived_messages VALUES ('a'||'0'*31, 1, 'user', 'q', 'c');"
+    )
+    db.commit()
+    db.close()
+    store = ArchiveStore(path, 50)
+    chat_id = "a" + "0" * 31
+    store.save(chat_id, [{"role": "user", "content": "q", "created_at": "c"}, {"role": "assistant", "content": "par", "created_at": "c", "interrupted": True}], "u2")
+    detail = store.get_chat(chat_id)
+    assert [(m.content, m.interrupted) for m in detail.messages] == [("q", False), ("par", True)]
+    store.close()

@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS archived_messages (
     role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content    TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    interrupted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (chat_id, seq)
 );
 """
@@ -64,6 +65,7 @@ class ArchivedMessage:
     role: str
     content: str
     created_at: str
+    interrupted: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,9 @@ class ArchiveStore:
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.executescript(SCHEMA)
+        columns = {row["name"] for row in self._db.execute("PRAGMA table_info(archived_messages)")}
+        if "interrupted" not in columns:  # file created before the stop button
+            self._db.execute("ALTER TABLE archived_messages ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         with self._lock:
@@ -112,15 +117,18 @@ class ArchiveStore:
         self._db.execute("COMMIT")
 
     def save(self, chat_id: str, transcript: Sequence[dict[str, Any]], now: str) -> None:
-        """Store the whole transcript of a chat: create the chat if new, add the messages it lacks (the
-        transcript is append-only, so `INSERT OR IGNORE` on (chat, seq) is idempotent), then trim."""
+        """Make the archive of a chat equal to `transcript`: create the chat if new, write every message
+        (upsert on (chat, seq): idempotent), drop the ones beyond its end (a rolled-back question), then trim.
+        An empty transcript removes the chat. Raises on any SQLite error: the transaction is rolled back."""
         if not transcript:
+            with self._lock, self._transaction():
+                self._db.execute("DELETE FROM archived_chats WHERE chat_id = ?", (chat_id,))
             return
         title = make_title(transcript)
         turns = count_turns(transcript)
         created_at = transcript[0]["created_at"]
         rows = [
-            (chat_id, seq, message["role"], message["content"], message["created_at"])
+            (chat_id, seq, message["role"], message["content"], message["created_at"], int(bool(message.get("interrupted"))))
             for seq, message in enumerate(transcript, start=1)
         ]
         with self._lock, self._transaction():
@@ -130,9 +138,12 @@ class ArchiveStore:
                 (chat_id, title, created_at, now, turns),
             )
             self._db.executemany(
-                "INSERT OR IGNORE INTO archived_messages (chat_id, seq, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO archived_messages (chat_id, seq, role, content, created_at, interrupted) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(chat_id, seq) DO UPDATE SET role = excluded.role, content = excluded.content, "
+                "created_at = excluded.created_at, interrupted = excluded.interrupted",
                 rows,
             )
+            self._db.execute("DELETE FROM archived_messages WHERE chat_id = ? AND seq > ?", (chat_id, len(rows)))
             self._db.execute(TRIM, (self.max_chats,))
 
     def list_chats(self) -> list[ArchivedChat]:
@@ -152,13 +163,15 @@ class ArchiveStore:
             if row is None:
                 return None
             messages = self._db.execute(
-                "SELECT seq, role, content, created_at FROM archived_messages WHERE chat_id = ? ORDER BY seq",
+                "SELECT seq, role, content, created_at, interrupted FROM archived_messages WHERE chat_id = ? ORDER BY seq",
                 (chat_id,),
             ).fetchall()
         return ArchivedChatDetail(
             chat=_chat(row),
             messages=tuple(
-                ArchivedMessage(seq=m["seq"], role=m["role"], content=m["content"], created_at=m["created_at"])
+                ArchivedMessage(
+                    seq=m["seq"], role=m["role"], content=m["content"], created_at=m["created_at"], interrupted=bool(m["interrupted"])
+                )
                 for m in messages
             ),
         )

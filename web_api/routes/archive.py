@@ -53,7 +53,7 @@ async def read_chat(request: Request, chat_id: str = ChatId) -> ChatDetail:
     return ChatDetail(
         **_summary(detail.chat, chat_id in state.store.conversations).model_dump(),
         messages=[
-            ChatMessage(seq=m.seq, role=m.role, content=m.content, created_at=m.created_at)
+            ChatMessage(seq=m.seq, role=m.role, content=m.content, created_at=m.created_at, interrupted=m.interrupted)
             for m in detail.messages
         ],
     )

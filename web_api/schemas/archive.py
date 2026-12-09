@@ -23,6 +23,7 @@ class ChatMessage(BaseModel):
     role: str
     content: str
     created_at: str
+    interrupted: bool = False
 
 
 class ChatDetail(ChatSummary):

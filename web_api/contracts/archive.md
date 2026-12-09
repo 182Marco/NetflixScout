@@ -86,12 +86,12 @@ Invariati: `POST /conversations` (apre una chat **nuova**, senza archivio), `POS
   "live": false,
   "messages": [
     {"seq": 1, "role": "user", "content": "Consigliami un film di fantascienza degli anni 70", "created_at": "2026-12-07T18:02:11+00:00"},
-    {"seq": 2, "role": "assistant", "content": "Ti consiglio Solaris (Tarkovskij, 1972)…", "created_at": "2026-12-07T18:02:19+00:00"}
+    {"seq": 2, "role": "assistant", "content": "Ti consiglio Solaris (Tarkovskij, 1972)…", "created_at": "2026-12-07T18:02:19+00:00", "interrupted": false}
   ]
 }
 ```
 
-- `messages` in ordine di `seq` crescente, a coppie `user` / `assistant`. `role` ha solo questi due valori.
+- `messages` in ordine di `seq` crescente, a coppie `user` / `assistant`. `role` ha solo questi due valori. `interrupted` (bool, solo significativo per `assistant`) è `true` se l'utente ha premuto Stop: `content` è la risposta parziale (può essere vuoto, e allora la risposta non va mostrata).
 - `404 archive_chat_not_found` se l'id non esiste.
 
 ### 3.3 `POST /archive/chats/{chat_id}/resume`
