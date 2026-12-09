@@ -28,13 +28,15 @@ from .config import CinemaDbConfig
 from .connection import open_database
 from .constants import DEFAULT_LIMIT, MAX_LIMIT, NOTES
 from .errors import CinemaSqlError, DatabaseMissing, SqlRejected
+from .experimental import blocked_language_relations
+from .validator import validate
 from .models import CinemaSqlInput, describe_validation_errors
 from .operations import ERROR, OPERATIONS, OpResult
 from .policy import Policy
 from .reliability import assess, follow_up_summary, offer
 from .session import Session, TurnBudgets
 from .trace import build_trace
-from .versions import has_movielens, policy_for_version, schema_of_policy, schema_version_of
+from .versions import has_movielens, has_original_language, policy_for_version, schema_of_policy, schema_version_of
 
 CINEMA_SQL_TOOL_NAME = "cinema_sql"
 OK_STATUS = "ok"
@@ -104,13 +106,41 @@ def description_for(policy: Policy) -> str:
 _DESCRIPTION = description_for(POLICY)
 
 
-def planner_schema() -> dict[str, Any]:
-    """`CinemaSqlInput` JSON schema for the planner, compacted (no field titles, no `anyOf null`, no null defaults): validation uses the model."""
+# With the original-language filter (experimental) the planner schema has to stay under 4,100 characters. This is the shorter wording of the
+# `operation` description for that variant only; the plain schema keeps the model's own wording (its hash is pinned by the tests).
+FLAGGED_OPERATION_DESCRIPTION = (
+    "find_work/find_person: identify (ids, alternatives). work_card: facts. filmography: works of `person`. cast/crew: of a work. "
+    "collaborations: `person` and `person_b` (null: top partners). awards: of a work, person or `award`. series: seasons/episodes of `season` "
+    "(dates: tvmaze_search). companies: of a work or `company`. franchise: of a work or name. relations: source, series order. "
+    "ratings: audience ratings (no work: best rated, by year_from/year_to/type/min_votes). movielens: MovieLens lists (`ml_mode`). "
+    "provenance: ids, identity level, alternatives. sql: one SELECT on the views."
+)
+
+
+# Flagged variant only: shorter wording of a few fields, to make room for `rating` under the planner limit (same meaning, same fields).
+FLAGGED_FIELD_DESCRIPTIONS = {
+    "role": "Role of `person` or crew; null = any.",
+    "genre": "MovieLens genre (Action, Sci-Fi...).",
+    "type": "film (incl. shorts, TV films) or series. Films only: film (ratings, by_tag: else both).",
+    "ml_mode": "movielens mode (the values are listed).",
+    "original_language": "ORIGINAL (not spoken) language, ISO 639-1: de, it. Not for single works.",
+}
+
+
+def planner_schema(original_language: bool = False) -> dict[str, Any]:
+    """`CinemaSqlInput` JSON schema for the planner, compacted (no field titles, no `anyOf null`, no null defaults): validation uses the model.
+    `original_language` (experimental, schema-5 file) is part of it only when the flag is on, so the planner prompt is unchanged without the flag."""
     schema = CinemaSqlInput.model_json_schema()
     schema.pop("description", None)
     schema.pop("title", None)
     props = {}
     for name, prop in schema["properties"].items():
+        if name in {"original_language", "rating"} and not original_language:
+            continue
+        if name == "operation" and original_language:
+            prop = {**prop, "description": FLAGGED_OPERATION_DESCRIPTION}  # the same operations, shorter wording: the flagged schema must stay under the planner limit
+        if name in FLAGGED_FIELD_DESCRIPTIONS and original_language:
+            prop = {**prop, "description": FLAGGED_FIELD_DESCRIPTIONS[name]}
         drop = {"title", "minimum", "maximum", "minLength", "maxLength", "maxItems", "exclusiveMinimum"}  # the model validates these; the planner need not read them
         prop = {k: v for k, v in prop.items() if k not in drop and (k != "default" or v is not None)}
         if "anyOf" in prop:
@@ -189,9 +219,10 @@ class CinemaSqlTool:
     policy: Policy | None = None  # None = the policy of the database file (schema 2 or 3); tests may give one
     name: str = CINEMA_SQL_TOOL_NAME
     description: str = ""
-    input_schema: dict[str, Any] = field(default_factory=planner_schema)
+    input_schema: dict[str, Any] | None = None
     schema: int = field(init=False, default=2)
     movielens: bool = field(init=False, default=False)
+    original_language: bool = field(init=False, default=False)  # experimental filter, only on a schema-5 file with the flag
     _budgets: TurnBudgets = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -200,6 +231,11 @@ class CinemaSqlTool:
             self.policy = policy_for_version(schema_version_of(self.db_path))
         self.schema = schema_of_policy(self.policy)
         self.movielens = has_movielens(self.policy)  # schema 4: MovieLens films, genres and tags are in the file
+        self.original_language = bool(self.config.original_language)
+        if self.original_language and not has_original_language(self.policy):
+            raise ValueError("cinema_db original_language needs a schema-5 file (v_work_original_language)")
+        if self.input_schema is None:
+            self.input_schema = planner_schema(original_language=self.original_language)
         if not self.description:
             self.description = description_for(self.policy)
 
@@ -224,6 +260,17 @@ class CinemaSqlTool:
             request = CinemaSqlInput.model_validate(arguments)
         except ValidationError as exc:
             return _failure(query, "invalid_request", errors=describe_validation_errors(exc))
+        if request.original_language is not None and not self.original_language:  # the planner never sees the field without the flag; a direct call is refused
+            return _failure(request.query, "original_language_unavailable", operation=request.operation)
+        if request.rating is not None and not self.original_language:  # same gate as the original-language filter: the planner never sees the field without the flag
+            return _failure(request.query, "rating_unavailable", operation=request.operation)
+        if self.original_language and request.operation == "sql":  # EXPERIMENTAL: free SQL may not read the work-language relations (see experimental.py)
+            try:
+                read = validate(request.sql or "", list(request.params or []), self.policy).views
+            except CinemaSqlError:  # not a valid statement: the normal path below refuses it with its own code
+                read = ()
+            if blocked_language_relations(read):
+                return _failure(request.query, "original_language_blocked", operation="sql", message="Use an operation with original_language instead of free SQL to filter by the original language.")
         limit = min(request.limit or self.config.default_limit, MAX_LIMIT)
         try:
             guarded = open_database(self.db_path, self.policy)

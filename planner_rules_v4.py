@@ -57,3 +57,26 @@ CINEMA_SQL_V4_FINAL_INSTRUCTIONS = (
     "non è tra i film del catalogo: dillo con parole semplici in base a reason (è un video, un episodio, una serie, un titolo non identificabile…) senza codici tecnici. Con genre_stats i film sono quelli registrati per genere, "
     "non tutti i film esistenti. Se una nota dice che l'elenco comprende film e serie (nessun type richiesto), dichiaralo e nomina il tipo di ogni opera che non è un film."
 )
+
+
+# EXPERIMENTAL (flag CINEMA_DB_ORIGINAL_LANGUAGE=1, candidate 7 only): appended to the cinema_sql rule by build_app, never without the flag.
+ORIGINAL_LANGUAGE_RULE = (
+    " LINGUA ORIGINALE (sperimentale). Il parametro original_language (codice ISO 639-1: de, it, en, fr) filtra per la lingua ORIGINALE dell'opera, "
+    "registrata da TMDb: NON per le lingue parlate nel film. Le vite degli altri è in lingua tedesca originale (de) anche se contiene altre lingue; "
+    "La ciociara è in lingua italiana originale (it) anche se contiene dialoghi in tedesco. "
+    "Usalo con operation awards (senza title né work_id), filmography (di una persona) e ratings (senza title). Per «film in lingua tedesca che hanno vinto un Oscar», "
+    "«film italiani premiati», «voto IMDb dei film tedeschi» usa awards o ratings con original_language e outcome won quando la domanda dice «vinto»: "
+    "NON scrivere operation sql per queste richieste, perché il SQL libero non applica il filtro e non ne ripete la logica. "
+    "I premi Oscar si cercano con award «Oscar»: includono anche gli Oscar onorari (registrati con categoria «Oscar onorario»). "
+    "Anni: per awards year_from e year_to sono ANNI DI CERIMONIA. Se l'utente dice «nel 2018» per dei premi, usa la cerimonia 2018 e dillo nella risposta "
+    "(cerimonia 2018, film del 2017); se intende l'anno di uscita, dichiara che il filtro vale per la cerimonia. "
+    "I cortometraggi premiati compaiono nei premi: se la categoria è di cortometraggio, dillo nella risposta. "
+    "Codice lingua: scrivilo in ISO 639-1 (tedesco de, italiano it, inglese en); mai cn o xx. "
+    "SOGLIE DI VOTO IMDb (scala 10): per «più di 8», «almeno 7,5», «sotto 6», «tra 7 e 9» usa ratings (senza title) con il parametro rating e NON filtrare a mano né scrivere SQL: "
+    "«più di 8» = \">8\", «almeno 8» = \">=8\", «meno di 7» = \"<7\", «tra 7 e 9» = \">=7,<9\" (un solo limite inferiore e uno superiore)."
+)
+ORIGINAL_LANGUAGE_FINAL = (
+    " Con original_language la lista comprende solo le opere la cui lingua originale registrata è quella richiesta e non ha codici in conflitto: "
+    "dillo in una frase e non presentarla come l'elenco completo di quella lingua (il catalogo è incompleto e alcune opere non hanno lingua nota). "
+    "Con rating (rating_filter) la lista è già filtrata dal tool: dichiara la soglia usata e non filtrare né riordinare."
+)

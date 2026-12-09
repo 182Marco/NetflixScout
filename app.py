@@ -4,6 +4,7 @@ import copy
 import os
 import time
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
@@ -28,6 +29,10 @@ from tool.wikidata.tool import WikidataTool
 from tool.cinema_db.config import load_cinema_db_config
 from tool.cinema_db.tool import FINAL_INSTRUCTIONS as CINEMA_SQL_FINAL_INSTRUCTIONS
 from tool.cinema_db.tool import CinemaSqlTool
+from tool.cinema_db.experimental import DEFAULT_PATH as EXPERIMENTAL_DB_PATH
+from tool.cinema_db.experimental import FLAG_ENV as ENV_ORIGINAL_LANGUAGE
+from tool.cinema_db.experimental import PATH_ENV as ENV_EXPERIMENTAL_PATH
+from tool.cinema_db.experimental import check_file as check_experimental_file
 from tool.rag.series.config import load_series_rag_config
 from tool.rag.series.tool import SeriesRagTool
 from tool.tmdb.enrich import TmdbRagEnricher
@@ -726,6 +731,13 @@ def build_app(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     tools.append(WikidataTool(config=load_wikidata_config(runtime_config["wikidata"])))
     if cinema_tool is not None:
         tools.append(cinema_tool)
+        if cinema_tool.original_language:  # EXPERIMENTAL flag only: the planner learns the original-language filter; without it nothing is added
+            rules = dict(runtime_config["orchestrator"].get("tool_rules") or {})
+            rules["cinema_sql"] = rules.get("cinema_sql", "") + V4.ORIGINAL_LANGUAGE_RULE
+            runtime_config["orchestrator"]["tool_rules"] = rules
+            final = dict(runtime_config["orchestrator"].get("tool_final_instructions") or {})
+            final["cinema_sql"] = final.get("cinema_sql", "") + V4.ORIGINAL_LANGUAGE_FINAL
+            runtime_config["orchestrator"]["tool_final_instructions"] = final
         if cinema_tool.schema >= 3 and not schema_4:  # the reconciled v3 file: the planner also learns ratings, identification levels and provenance
             rules = dict(runtime_config["orchestrator"].get("tool_rules") or {})
             rules["cinema_sql"] = rules.get("cinema_sql", "") + CINEMA_SQL_V3_RULE_ADDENDUM
@@ -933,11 +945,25 @@ def cinema_db_overrides(env: Mapping[str, str] | None = None) -> dict[str, Any]:
     is explicitly off. An explicit variable always wins over CONFIG; unset leaves the default."""
     source = os.environ if env is None else env
     flag = _env_flag(source, ENV_CINEMA_DB)
+    if _env_flag(source, ENV_ORIGINAL_LANGUAGE):
+        return _experimental_overrides(source, flag)
     if flag is False:
         return {"cinema_db": {"enabled": False}}
     path = (source.get(ENV_CINEMA_DB_PATH) or "").strip()
     out = {**({"enabled": True} if flag else {}), **({"db_path": path} if path else {})}
     return {"cinema_db": out} if out else {}
+
+
+def _experimental_overrides(source: Mapping[str, str], flag: bool | None) -> dict[str, Any]:
+    """`CINEMA_DB_ORIGINAL_LANGUAGE=1`: the EXPERIMENTAL candidate 7 with the original-language filter. It never overrides the reference file silently: a
+    conflicting CINEMA_DB_PATH or a switched-off database is refused at start. Without this flag nothing here runs."""
+    if flag is False:
+        raise RuntimeError(f"{ENV_ORIGINAL_LANGUAGE}=1 needs the cinema database on: unset {ENV_CINEMA_DB}=0")
+    path = (source.get(ENV_CINEMA_DB_PATH) or "").strip()
+    experimental = (source.get(ENV_EXPERIMENTAL_PATH) or "").strip() or str(EXPERIMENTAL_DB_PATH)
+    if path and Path(path).resolve() != Path(experimental).resolve():
+        raise RuntimeError(f"{ENV_ORIGINAL_LANGUAGE}=1 selects the experimental candidate 7 and conflicts with {ENV_CINEMA_DB_PATH}: unset one of them")
+    return {"cinema_db": {"enabled": True, "db_path": experimental, "original_language": True}}
 
 
 ENV_SERIES_RAG = "SERIES_RAG_ENABLED"
@@ -979,6 +1005,10 @@ def ensure_cinema_db_ready(config: dict[str, Any]) -> None:
         return
     if not (Path(cinema.db_path) if Path(cinema.db_path).is_absolute() else Path(__file__).resolve().parent / cinema.db_path).is_file():
         raise RuntimeError(f"cinema_db is enabled but {cinema.db_path} is missing: rebuild it by following stage 4 of docs/REBUILD.md (the file is not in git), or switch the flag off with CINEMA_DB_ENABLED=0.")
+    if cinema.original_language:
+        problem = check_experimental_file(cinema.db_path)
+        if problem:
+            raise RuntimeError(f"{ENV_ORIGINAL_LANGUAGE}=1: {problem}. Build it again (docs/cinema_db/ORIGINAL_LANGUAGE_IMPLEMENTATION.md, section 12) or unset the flag.")
     try:
         probe = CinemaSqlTool(config=cinema).run(query="startup probe", params={"operation": "find_work", "title": "startup probe"})
     except Exception as exc:  # a file that is not a database, a policy that cannot be loaded
