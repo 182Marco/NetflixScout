@@ -19,3 +19,7 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3
+    ignore:
+      # The image must stay on the Python of the CI and of the pinned requirements (3.11): a new minor is a deliberate migration.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
