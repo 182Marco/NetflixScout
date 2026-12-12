@@ -48,6 +48,14 @@ Il server (`root`, SSH) esegue già il timer. Verifiche da fare dopo ogni rilasc
    riavviare nulla (`docker inspect` degli `StartedAt` invariati).
 5. Timer: `systemctl is-active netflixscout-release.timer` → `active`; `systemctl list-timers netflixscout-release.timer`.
 
+### GHCR privato (stato reale dal 2026-12-08)
+
+- I pacchetti `netflixscout-backend`, `marco-m-netflix` e `netflixscout-release` sono **privati** (scelta approvata): l'accesso anonimo dà 401.
+- Il server si autentica con un token classico con SOLO `read:packages`, inserito con `docker login ghcr.io -u 182Marco --password-stdin` (token via stdin, mai in argomenti o in chat). Il file `/root/.docker/config.json` è 600 e la directory `/root/.docker` è 700.
+- Rinnovo del token: prima della scadenza, creare un nuovo token `read:packages`, rifare il login, revocare il vecchio.
+- Controllo immagini (lettura): `docker pull ghcr.io/182marco/netflixscout-release:prod` deve riuscire sul server.
+- Controllo contenuto immagine backend: `docker run --rm --entrypoint sh <immagine> -c 'find /app -maxdepth 2 -name ".*"'` deve elencare solo file di configurazione non segreti (`.env.example`, `.gitignore`, `.dockerignore`, `.gitleaks.toml`).
+
 ## 4. Rollback
 
 - **Automatico:** lo script (`scripts/pull_release.sh` sul server, `scripts/deploy_remote.sh` nel bundle) torna all'ultimo
