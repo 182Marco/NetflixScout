@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from . import queries as Q
 from .constants import IDS_FOR_FIRST, MAX_LIMIT, ML_MIN_RATINGS, SERIES_KINDS
-from .models import CinemaSqlInput
+from .models import CinemaSqlInput, parse_rating
 from .names import normalize_name
 from .resolve import AMBIGUOUS, NOT_FOUND, RESOLVED, UNVERIFIED, Resolution, resolve_named, resolve_person, resolve_work
 from .ml_titles import normalize_title
@@ -49,6 +49,11 @@ def _group(rows: list[dict[str, Any]], key: str, fields: tuple[str, ...], collec
             if r.get(column) is not None and r[column] not in item[name]:
                 item[name].append(r[column])
     return list(out.values())
+
+
+def _language_notes(request: CinemaSqlInput) -> list[str]:
+    """The original-language filter is always said in the answer, so the model never presents a short list as the full set of films in that language."""
+    return ["original_language"] if request.original_language else []
 
 
 def _with_ids(session: Session, works: list[dict[str, Any]]) -> bool:
@@ -118,10 +123,10 @@ def filmography(request: CinemaSqlInput, session: Session, limit: int) -> OpResu
         return _unresolved(res, kind="person")
     pid = res.entity["person_id"]
     args = (pid, request.role, request.type, request.year_from, request.year_to)
-    rows = session.rows(*Q.filmography(*args, request.order, limit))
-    total = session.rows(*Q.filmography_count(*args))[0]["works"]
+    rows = session.rows(*Q.filmography(*args, request.order, limit, request.original_language))
+    total = session.rows(*Q.filmography_count(*args, request.original_language))[0]["works"]
     works = _group(rows, "work_id", ("work_id", "title", "year", "kind"), {"role": "roles"})
-    notes = ["filmography"] + res.notes + (["ids_partial"] if _with_ids(session, works) else [])
+    notes = ["filmography"] + res.notes + _language_notes(request) + (["ids_partial"] if _with_ids(session, works) else [])
     truncated = total > len(works)
     if truncated:
         notes.append("limit")
@@ -225,14 +230,14 @@ def awards(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
             request = request.model_copy(update={"year_from": request.year, "year_to": request.year})
     if column:
         narrow = _award_patterns(request.award) if request.award and normalize_name(request.award) else None  # "Oscar" with a work or a person: only their Oscar results
-        rows = session.rows(*Q.awards_of(column, value, request.outcome, request.year_from, request.year_to, request.order, MAX_LIMIT, narrow))
-        total = session.rows(*Q.awards_count(column, value, narrow, request.outcome, request.year_from, request.year_to))[0]["n"]
+        rows = session.rows(*Q.awards_of(column, value, request.outcome, request.year_from, request.year_to, request.order, MAX_LIMIT, narrow, request.original_language))
+        total = session.rows(*Q.awards_count(column, value, narrow, request.outcome, request.year_from, request.year_to, request.original_language))[0]["n"]
     else:
         exact = " ".join((request.award or "").casefold().split())
-        rows = session.rows(*Q.awards_by_name(pattern, exact, request.outcome, request.year_from, request.year_to, request.order, MAX_LIMIT))
-        total = session.rows(*Q.awards_count(None, None, pattern, request.outcome, request.year_from, request.year_to))[0]["n"]
+        rows = session.rows(*Q.awards_by_name(pattern, exact, request.outcome, request.year_from, request.year_to, request.order, MAX_LIMIT, request.original_language))
+        total = session.rows(*Q.awards_count(None, None, pattern, request.outcome, request.year_from, request.year_to, request.original_language))[0]["n"]
     results = _awards_with_people(rows)[:limit]
-    notes = ["awards"] + (["awards_person_scope"] if column == "person_id" else []) + (["limit"] if total > len(results) else [])
+    notes = ["awards"] + (["awards_person_scope"] if column == "person_id" else []) + _language_notes(request) + (["limit"] if total > len(results) else [])
     return _empty_or_ok(results, "no_award_results_recorded", subject=subject, data={"results": results}, total=total, shown=len(results), truncated=total > len(results), notes=notes, via=via)
 
 
@@ -368,11 +373,11 @@ def ratings(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
         listed = [{"source": r["source"], "audience": r["audience"], "rating": r["rating"], "scale_max": r["scale_max"], "votes": r["vote_count"], "as_of": r["as_of"]} for r in rows]
         return _empty_or_ok(listed, "no_rating_recorded", subject={"kind": "work", **res.entity}, data={"ratings": listed}, shown=len(listed), notes=["ratings"], via=res.via)
     min_votes = request.min_votes or 1000
-    rows = session.rows(*Q.top_rated(request.type, request.year_from, request.year_to, min_votes, limit))
+    rows = session.rows(*Q.top_rated(request.type, request.year_from, request.year_to, min_votes, limit, request.original_language, parse_rating(request.rating) if request.rating else ()))
     listed = [{"work_id": r["work_id"], "title": r["title"], "year": r["year"], "kind": r["kind"], "rating": r["rating"], "scale_max": r["scale_max"], "votes": r["vote_count"]} for r in rows]
     _with_ids(session, listed)
-    return _empty_or_ok(listed, "no_rated_title_in_catalogue", data={"ranking": listed, "min_votes": min_votes, "as_of": rows[0]["as_of"] if rows else None}, shown=len(listed),
-                        truncated=len(listed) >= limit, notes=["ratings", "ratings_ranking"] + ([] if request.type else ["ratings_mixed_types"]) + (["limit"] if len(listed) >= limit else []))
+    return _empty_or_ok(listed, "no_rated_title_in_catalogue", data={"ranking": listed, "min_votes": min_votes, **({"rating_filter": request.rating} if request.rating else {}), "as_of": rows[0]["as_of"] if rows else None}, shown=len(listed),
+                        truncated=len(listed) >= limit, notes=["ratings", "ratings_ranking"] + ([] if request.type else ["ratings_mixed_types"]) + _language_notes(request) + (["rating_filter"] if request.rating else []) + (["limit"] if len(listed) >= limit else []))
 
 
 def movielens(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:

@@ -51,6 +51,7 @@ def test_only_app_and_the_routing_eval_import_the_tools() -> None:
         "movie_db/harness/evaluation/run_rag_semantic_smoke.py",  # free-text quality harness of the two RAGs (paid only with --live and an env authorisation)
         # offline analysis scripts of the Qdrant work, never imported at runtime
         "cinema_db/harness/tool_eval/run_benchmark.py",  # offline benchmark of the cinema_sql tool on the real database
+        "cinema_db/harness/acquire/tmdb_original_language.py",  # offline acquisition of TMDb original languages: reads the key ONLY through tool/tmdb/auth.py (the one reader), never printed
         "cinema_db/harness/build/verify.py",  # offline verification of the built cinema database: opens it through tool/cinema_db's guard  # offline phase-0 baseline of the cinema DB plan (fake transports)
         # the series pipeline evaluates and indexes with the retriever the agent runs (one copy, in tool/rag/series), never a duplicate
         "pipelines/wikipedia_series/index.py",

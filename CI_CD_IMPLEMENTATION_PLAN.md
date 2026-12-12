@@ -35,12 +35,13 @@ Il server non è raggiunto dalla CI: nessuna chiave SSH nei workflow. Il fronten
 | A | Ricognizione di workflow, script, server, GitHub | fatta (2026-12-08) |
 | B | Piano (questo file) | fatta |
 | C | Workflow CI/CD, script di pull, unit systemd, runbook | nel repo (PR #8 mergiata) |
-| D | Test: offline, CI, build GHCR, pull sul server, rollback, dati intatti | parziale: vedi PROGRESS |
-| E | Attivazione: CD_ENABLED, approvazione, prima release reale, installazione timer | bloccata su SSH e approvazione |
+| D | Test: offline, CI, build GHCR, pull sul server, rollback, dati intatti | fatta, salvo il rollback forzato reale (da fare in finestra presidiata) |
+| E | Attivazione: CD_ENABLED, approvazione, prima release reale, installazione timer | fatta (2026-12-08: prima release `0e3083e`, timer attivo, `CD_ENABLED=true`) |
 | F | Verifica finale con evidenze | non iniziata |
 
 ## Limiti noti
 
-- La porta 22 del server è filtrata dalla rete da cui lavoro; senza SSH non si installano timer, credenziali GHCR né si verifica il deploy.
+- Storico: la porta 22 era filtrata dalla rete di lavoro; superato, l'installazione è stata fatta il 2026-12-08 (pacchetti GHCR privati, token `read:packages` sul server).
+- Da fare: rollback forzato reale e chat RAG con OpenAI (non testati, vedi `deploy/RUNBOOK.md`).
 - La chiave OpenAI è già stata ruotata sul server (non modificata in questo lavoro).
 - Northflank resta fallback (non toccato).

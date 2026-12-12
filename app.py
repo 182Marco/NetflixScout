@@ -4,6 +4,7 @@ import copy
 import os
 import time
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
@@ -28,6 +29,10 @@ from tool.wikidata.tool import WikidataTool
 from tool.cinema_db.config import load_cinema_db_config
 from tool.cinema_db.tool import FINAL_INSTRUCTIONS as CINEMA_SQL_FINAL_INSTRUCTIONS
 from tool.cinema_db.tool import CinemaSqlTool
+from tool.cinema_db.experimental import DEFAULT_PATH as EXPERIMENTAL_DB_PATH
+from tool.cinema_db.experimental import FLAG_ENV as ENV_ORIGINAL_LANGUAGE
+from tool.cinema_db.experimental import PATH_ENV as ENV_EXPERIMENTAL_PATH
+from tool.cinema_db.experimental import check_file as check_experimental_file
 from tool.rag.series.config import load_series_rag_config
 from tool.rag.series.tool import SeriesRagTool
 from tool.tmdb.enrich import TmdbRagEnricher
@@ -550,8 +555,9 @@ CONFIG = {
         # YouTube limits, the API spend limit.
         "max_tool_calls_per_turn": 10,
         "memory_window_size": 12,
-        # Last history messages shown to the domain classifier, so follow-ups are not blocked.
-        "classifier_context_messages": 2,
+        # Last history messages shown to the domain classifier (real user/assistant turns), so that a
+        # follow-up such as "why did you not respect my conditions?" can be read against the request.
+        "classifier_context_messages": 6,
         "allowed_tools": ["rag_search", "tmdb_search", "youtube_search", "wikipedia_search", "omdb_search", "tvmaze_search", "wikidata_search", "cinema_sql", "series_rag_search"],
         # Routing rules that exist only while their tool is registered (feature flag `cinema_db.enabled`): the prompt of a disabled tool is the old one.
         "tool_rules": {"cinema_sql": CINEMA_SQL_ROUTING_RULE, "series_rag_search": SERIES_RAG_ROUTING_RULE},
@@ -725,6 +731,13 @@ def build_app(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     tools.append(WikidataTool(config=load_wikidata_config(runtime_config["wikidata"])))
     if cinema_tool is not None:
         tools.append(cinema_tool)
+        if cinema_tool.original_language:  # EXPERIMENTAL flag only: the planner learns the original-language filter; without it nothing is added
+            rules = dict(runtime_config["orchestrator"].get("tool_rules") or {})
+            rules["cinema_sql"] = rules.get("cinema_sql", "") + V4.ORIGINAL_LANGUAGE_RULE
+            runtime_config["orchestrator"]["tool_rules"] = rules
+            final = dict(runtime_config["orchestrator"].get("tool_final_instructions") or {})
+            final["cinema_sql"] = final.get("cinema_sql", "") + V4.ORIGINAL_LANGUAGE_FINAL
+            runtime_config["orchestrator"]["tool_final_instructions"] = final
         if cinema_tool.schema >= 3 and not schema_4:  # the reconciled v3 file: the planner also learns ratings, identification levels and provenance
             rules = dict(runtime_config["orchestrator"].get("tool_rules") or {})
             rules["cinema_sql"] = rules.get("cinema_sql", "") + CINEMA_SQL_V3_RULE_ADDENDUM
@@ -806,8 +819,13 @@ def handle_query(
     observer: TurnObserver | None = None,
     final_output: dict[str, Any] | None = None,
     preferences: Any | None = None,
+    last_blocked: tuple[str, str] | None = None,
 ) -> TurnResult:
     """Answer one query and record every step. Never prints: output is up to presenters/.
+
+    `last_blocked` (query, refusal) of the previous turn when the classifier blocked it: it is shown
+    to the classifier only, so that "riprova" or "perché?" after a refusal can be read. It never
+    reaches the planner's history.
 
     `final_output` is set by the web entry point only (`web_lists.final_output()`): the final
     answer call then also returns the list references (`TurnResult.item_refs`).
@@ -824,8 +842,11 @@ def handle_query(
     recorder = _TurnRecorder(observer or NullObserver())
 
     context_size = runtime_config["orchestrator"].get("classifier_context_messages", 0)
+    context = history[-context_size:] if context_size else []
+    if last_blocked:
+        context = [*context, {"role": "user", "content": last_blocked[0]}, {"role": "assistant", "content": last_blocked[1]}]
     turn_started = time.monotonic()
-    classification = classify_query_domain(query, history[-context_size:] if context_size else [])
+    classification = classify_query_domain(query, context)
     classifier_ms = int((time.monotonic() - turn_started) * 1000)
     language = classification["language"]
     recorder.step(TraceStep(kind=STEP_CLASSIFICATION, title="Classificazione", data=dict(classification)))
@@ -924,11 +945,25 @@ def cinema_db_overrides(env: Mapping[str, str] | None = None) -> dict[str, Any]:
     is explicitly off. An explicit variable always wins over CONFIG; unset leaves the default."""
     source = os.environ if env is None else env
     flag = _env_flag(source, ENV_CINEMA_DB)
+    if _env_flag(source, ENV_ORIGINAL_LANGUAGE):
+        return _experimental_overrides(source, flag)
     if flag is False:
         return {"cinema_db": {"enabled": False}}
     path = (source.get(ENV_CINEMA_DB_PATH) or "").strip()
     out = {**({"enabled": True} if flag else {}), **({"db_path": path} if path else {})}
     return {"cinema_db": out} if out else {}
+
+
+def _experimental_overrides(source: Mapping[str, str], flag: bool | None) -> dict[str, Any]:
+    """`CINEMA_DB_ORIGINAL_LANGUAGE=1`: the EXPERIMENTAL candidate 7 with the original-language filter. It never overrides the reference file silently: a
+    conflicting CINEMA_DB_PATH or a switched-off database is refused at start. Without this flag nothing here runs."""
+    if flag is False:
+        raise RuntimeError(f"{ENV_ORIGINAL_LANGUAGE}=1 needs the cinema database on: unset {ENV_CINEMA_DB}=0")
+    path = (source.get(ENV_CINEMA_DB_PATH) or "").strip()
+    experimental = (source.get(ENV_EXPERIMENTAL_PATH) or "").strip() or str(EXPERIMENTAL_DB_PATH)
+    if path and Path(path).resolve() != Path(experimental).resolve():
+        raise RuntimeError(f"{ENV_ORIGINAL_LANGUAGE}=1 selects the experimental candidate 7 and conflicts with {ENV_CINEMA_DB_PATH}: unset one of them")
+    return {"cinema_db": {"enabled": True, "db_path": experimental, "original_language": True}}
 
 
 ENV_SERIES_RAG = "SERIES_RAG_ENABLED"
@@ -970,6 +1005,10 @@ def ensure_cinema_db_ready(config: dict[str, Any]) -> None:
         return
     if not (Path(cinema.db_path) if Path(cinema.db_path).is_absolute() else Path(__file__).resolve().parent / cinema.db_path).is_file():
         raise RuntimeError(f"cinema_db is enabled but {cinema.db_path} is missing: rebuild it by following stage 4 of docs/REBUILD.md (the file is not in git), or switch the flag off with CINEMA_DB_ENABLED=0.")
+    if cinema.original_language:
+        problem = check_experimental_file(cinema.db_path)
+        if problem:
+            raise RuntimeError(f"{ENV_ORIGINAL_LANGUAGE}=1: {problem}. Build it again (docs/cinema_db/ORIGINAL_LANGUAGE_IMPLEMENTATION.md, section 12) or unset the flag.")
     try:
         probe = CinemaSqlTool(config=cinema).run(query="startup probe", params={"operation": "find_work", "title": "startup probe"})
     except Exception as exc:  # a file that is not a database, a policy that cannot be loaded
@@ -1005,6 +1044,7 @@ def run_terminal_chat() -> None:
     app = build_ready_app_or_exit()
 
     history: list[dict[str, str]] = []
+    last_blocked: tuple[str, str] | None = None
     openai_client = OpenAI()
     terminal.print_header()
 
@@ -1016,9 +1056,12 @@ def run_terminal_chat() -> None:
             terminal.print_goodbye()
             break
 
-        turn = handle_query(app, query, history, openai_client, observer=terminal.TerminalObserver())
+        turn = handle_query(
+            app, query, history, openai_client, observer=terminal.TerminalObserver(), last_blocked=last_blocked,
+        )
         present(turn, OutputChannel.terminal, streamed=True)
         history = turn.history
+        last_blocked = (turn.query, turn.answer.strip()) if turn.blocked else None
 
 
 def main() -> None:

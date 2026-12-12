@@ -12,7 +12,9 @@ from openai import OpenAI
 
 from app import build_ready_app
 
+from .archive.store import ArchiveStore
 from .conversations.store import ConversationStore
+from .routes.archive import router as archive_router
 from .routes.endpoints import WebApiState, router
 from .routes.tmdb import router as tmdb_router
 from .routes.errors import register_error_handlers
@@ -37,15 +39,18 @@ def create_app(
             ttl_seconds=resolved.conversation_ttl_seconds,
             max_conversations=resolved.max_conversations,
         )
+        archive = ArchiveStore(resolved.archive_path, resolved.archive_max_chats)
         app.state.web_api = WebApiState(
             settings=resolved,
             store=store,
+            archive=archive,
             bot_app=bot_app or build_ready_app(),
             client=client or OpenAI(),
         )
         yield
         if store.tasks:
             await asyncio.wait(set(store.tasks), timeout=SHUTDOWN_GRACE_SECONDS)
+        archive.close()
 
     app = FastAPI(title="NetflixScout", lifespan=lifespan)
     app.add_middleware(
@@ -56,5 +61,6 @@ def create_app(
     )
     register_error_handlers(app)
     app.include_router(router)
+    app.include_router(archive_router)
     app.include_router(tmdb_router)
     return app

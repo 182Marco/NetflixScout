@@ -2,7 +2,9 @@
 
 Data: 2026-12-08. Piano: `CI_CD_IMPLEMENTATION_PLAN.md`.
 
-## Stato effettivo
+## Stato effettivo (storico, mattina del 2026-12-08)
+
+Superato dalle sezioni «Aggiornamento» in fondo e da `deploy/RUNBOOK.md` §1, che è lo stato corrente.
 
 - **CI su `main`**: verde sul commit `0e3083e` (ci-tests, ci-lint, ci-security, ci-docker).
 - **PR #8** (`release-prep`, environment production, runbook, script di rotazione chiave): tutti i check verdi, **mergiata** su `main` (`0e3083e`).
@@ -79,3 +81,10 @@ Data: 2026-12-08. Piano: `CI_CD_IMPLEMENTATION_PLAN.md`.
 - **Rollback**: target ora = `sha-0e3083ed5e74` (registrato in `current.env`); baseline manuale `tmdb-proxy-fcdf778` ancora presente.
 - **Problemi noti**: il runbook §2 diceva di rendere i pacchetti pubblici: sbagliato per la decisione in vigore (privati), corretto. Documentazione di `INSTALL.md` già coerente.
 - **Prossimo passo**: autorizzare (o no) il test RAG con una domanda; poi test di rollback in finestra presidiata; poi la prima release successiva (un push su `main` con CI verde + approvazione) per verificare l'aggiornamento automatico reale.
+
+## Aggiornamento 2026-12-08 (riallineamento con `main`, PR #9)
+
+- **Stato corrente**: vale `deploy/RUNBOOK.md` §1. `CD_ENABLED=true` è definitivo; GHCR resta **privato** (token `read:packages` sul server, RUNBOOK §2 «GHCR privato»); timer `netflixscout-release.timer` attivo; rollback registrato in `/srv/netflixscout/state/current.env`.
+- **Prima release** (`0e3083e`, run `48086100304`): completata con successo; backend e frontend healthy, Qdrant e volumi dati non toccati.
+- **Release successiva** (da `main`, vedi RUNBOOK): `7b574ae` (PR #10, guardia del dispatch manuale solo da `main`), distribuita dal timer; il codice applicativo non è cambiato tra `0e3083e` e `7b574ae`. Idempotenza verificata («up to date», nessun riavvio).
+- Le frasi «server non raggiunto», «timer disabilitato», «login GHCR non fatto» nelle sezioni precedenti sono storia, non stato.

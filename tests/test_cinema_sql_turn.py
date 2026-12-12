@@ -5,6 +5,9 @@ Nothing here calls the network or reads `.env`.
 """
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
+
 import json
 import re
 import urllib.request
@@ -71,7 +74,7 @@ def bot(tool, texts):
 
 
 def events(app):
-    with TestClient(create_app(WebApiSettings(), app, client=object())) as client:  # type: ignore[arg-type]
+    with TestClient(create_app(WebApiSettings(archive_path=str(Path(tempfile.mkdtemp(prefix="archive-")) / "archive.sqlite3")), app, client=object())) as client:  # type: ignore[arg-type]
         conversation = client.post("/conversations").json()["conversation_id"]
         response = client.post(f"/conversations/{conversation}/messages", json={"content": "quali film ha diretto Ann Regista?"})
     assert response.status_code == 200

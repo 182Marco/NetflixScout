@@ -1,6 +1,9 @@
 """`GET /ready` (web_api/readiness.py): 200 only when every enabled data dependency answers; no network, Qdrant is a fake."""
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
+
 import sqlite3
 from types import SimpleNamespace
 
@@ -51,7 +54,7 @@ def database(tmp_path):
 
 def _client(config_overrides: dict) -> TestClient:
     config = app_module.build_runtime_config(config_overrides)
-    app = create_app(WebApiSettings(), {"config": config, "orchestrator": FakeOrchestrator()}, client=object())  # type: ignore[arg-type]
+    app = create_app(WebApiSettings(archive_path=str(Path(tempfile.mkdtemp(prefix="archive-")) / "archive.sqlite3")), {"config": config, "orchestrator": FakeOrchestrator()}, client=object())  # type: ignore[arg-type]
     return TestClient(app)
 
 

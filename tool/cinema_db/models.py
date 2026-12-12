@@ -12,11 +12,47 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .constants import MAX_LIMIT, MAX_TEXT_CHARS, ML_GENRES, ML_MODES, ROLES
+from .constants import MAX_LIMIT, MAX_TEXT_CHARS, ML_GENRES, ML_MODES, ROLES, UNVERIFIED_LANGUAGE_CODES
 
 IMDB_TITLE = re.compile(r"^tt\d{7,9}$")
 WIKIDATA_ID = re.compile(r"^Q[1-9]\d{0,11}$")
 MAX_REPORTED_ERRORS = 20
+LANGUAGE_CODE = re.compile(r"^[a-z]{2}$")
+LANGUAGE_OPERATIONS = {"awards", "filmography", "ratings"}  # lists of works that can be filtered by original language
+RATING_CLAUSE = re.compile(r"^(>=|<=|>|<)\s*(\d{1,2}(?:[.,]\d{1,2})?)$")
+MAX_RATING = 10.0
+
+
+def parse_rating(text: str) -> tuple[tuple[str, float], ...]:
+    """IMDb-scale threshold(s): `>8`, `>=7,<9`. One or two clauses, strict grammar; two must be one lower and one upper bound of a non-empty
+    interval. Anything else raises ValueError (a threshold is never guessed or dropped)."""
+    parts = [p.strip() for p in re.split(r",\s*(?=[<>])", text.strip())]  # a comma before an operator separates clauses; ">=7,5" is a decimal comma
+    if not 1 <= len(parts) <= 2:
+        raise ValueError("rating takes one or two clauses")
+    clauses: list[tuple[str, float]] = []
+    for part in parts:
+        match = RATING_CLAUSE.match(part)
+        if match is None:
+            raise ValueError("rating must be like >8, >=8, <7, <=6.5 or >=7,<9 (IMDb scale 0-10)")
+        value = float(match.group(2).replace(",", "."))
+        if not 0 <= value <= MAX_RATING:
+            raise ValueError("rating values must be between 0 and 10")
+        clauses.append((match.group(1), value))
+    if len(clauses) == 2:
+        lower = [c for c in clauses if c[0] in {">", ">="}]
+        upper = [c for c in clauses if c[0] in {"<", "<="}]
+        if len(lower) != 1 or len(upper) != 1:
+            raise ValueError("rating with two clauses needs one lower bound (> or >=) and one upper bound (< or <=)")
+        (lo_op, lo), (hi_op, hi) = lower[0], upper[0]
+        if lo > hi or (lo == hi and (lo_op == ">" or hi_op == "<")):
+            raise ValueError("rating interval is empty")
+        clauses = [lower[0], upper[0]]
+    return tuple(clauses)
+
+
+def rating_text(clauses: tuple[tuple[str, float], ...]) -> str:
+    """Canonical form of a parsed threshold, as shown in the result."""
+    return ",".join(f"{op}{value:g}" for op, value in clauses)
 
 Operation = Literal[
     "find_work", "work_card", "find_person", "filmography", "cast", "crew", "collaborations",
@@ -71,6 +107,8 @@ class CinemaSqlInput(BaseModel):
         default=None, description="movielens: top_rated/most_rated (genre, years), by_title, by_tag, genre_stats.")
     genre: str | None = Field(default=None, description="MovieLens genre (Action, Sci-Fi, Film-Noir...).")
     tag: str | None = Field(default=None, max_length=100, description="by_tag: user tag.")
+    original_language: str | None = Field(default=None, description="ISO 639-1 original (not spoken) language: de, it. Awards, filmography, ratings.")
+    rating: str | None = Field(default=None, description="ratings without a work: IMDb 0-10 threshold, e.g. '>8', '>=7,<9'.")
     limit: int | None = Field(default=None, ge=1, le=MAX_LIMIT, description="Rows (default 25).")
     sql: str | None = Field(default=None, max_length=2000, description="sql only: ONE SELECT with ? and a LIMIT.")
     params: list[str | int | float | None] | None = Field(default=None, max_length=16, description="sql only: values of the ?.")
@@ -87,6 +125,17 @@ class CinemaSqlInput(BaseModel):
             raise ValueError("year_from is after year_to")
         op = self.operation
         has_work = any((self.title, self.work_id, self.imdb_id, self.tmdb_id)) or (self.wikidata_id and op in WORK_OPERATIONS)
+        if self.original_language is not None:
+            code = self.original_language.strip().lower()
+            if not LANGUAGE_CODE.match(code) or code in UNVERIFIED_LANGUAGE_CODES:
+                raise ValueError("original_language must be a two-letter ISO 639-1 code; cn and xx are not filtered")
+            if op not in LANGUAGE_OPERATIONS or (has_work and op != "filmography"):
+                raise ValueError("original_language filters awards without a work, filmography and ratings without a work")
+            self.original_language = code
+        if self.rating is not None:
+            if op != "ratings" or has_work:
+                raise ValueError("rating filters ratings without a work")
+            self.rating = rating_text(parse_rating(self.rating))
         has_person = any((self.person, self.person_id)) or (self.wikidata_id and op in PERSON_OPERATIONS)
         if op in WORK_OPERATIONS and not has_work:
             raise ValueError(f"{op} needs title, work_id, imdb_id, tmdb_id or wikidata_id")

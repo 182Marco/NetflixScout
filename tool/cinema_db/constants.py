@@ -14,6 +14,9 @@ ML_GENRES = ("Action", "Adventure", "Animation", "Children", "Comedy", "Crime", 
 ML_MODES = ("top_rated", "most_rated", "by_title", "by_tag", "genre_stats")
 ML_MIN_RATINGS = 50
 
+# Original language (TMDb, schema 5, experimental flag): the codes that are NOT filtered because their meaning is not verified (TMDb's own labels, not ISO 639-1 names).
+UNVERIFIED_LANGUAGE_CODES = ('cn', 'xx')
+
 MAX_CANDIDATES = 5        # alternatives listed when a name is ambiguous or only similar
 CANDIDATE_FETCH = 12      # rows read to find them (names repeat: the same entity has several names)
 DEFAULT_LIMIT = 25
@@ -53,5 +56,7 @@ NOTES = {
     "movielens_films_only": "The genre statistics count only films, shorts and TV films of the catalogue (never series or episodes) with at least the minimum number of ratings shown.",
     "movielens_any_kind": "The tag search covers every linked work, not only films: each item has a kind (film, series, miniseries, episode...). Name the kind whenever it is not a film; `type` restricts the search to films or series.",
     "movielens_genres": "The genres here are MovieLens' own list (Action, Sci-Fi, Film-Noir...), not the genres shown by other operations: a film can have several or none.",
+    "rating_filter": "Only titles whose IMDb viewer rating (scale 10) satisfies the threshold shown in rating_filter are listed (min_votes applies as well). Say the threshold used; the list is the first rows of the matching titles, not necessarily all of them.",
+    "original_language": "Filter on the ORIGINAL language recorded by TMDb (one code per work, never the spoken languages). A work is listed only when every known code it has is the requested one: works with no known code, or with codes that disagree between sources, are left out and never chosen. Codes cn and xx are not filtered (their meaning is not verified).",
     "provenance": "Provenance lists what the database knows about WHERE a fact comes from: identifiers (primary and alternative), the identification level, values that lost a priority decision, and candidates NOT attached. Candidates are suspicions, never facts.",
 }

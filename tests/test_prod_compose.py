@@ -72,8 +72,10 @@ def test_qdrant_and_the_cinema_database_are_paths_on_the_data_volume_not_docker_
     services = _services()
     assert services["qdrant"]["volumes"] == ["/srv/data/netflixscout/qdrant_storage:/qdrant/storage"]
     assert services["backend"]["volumes"] == [
-        "/srv/data/netflixscout/cinema/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro"
+        "/srv/data/netflixscout/cinema/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro",
+        "/srv/data/netflixscout/archive:/app/data/archive",
     ]
+    assert services["backend"]["environment"]["WEB_API_ARCHIVE_PATH"] == "/app/data/archive/archive.sqlite3"
     assert "volumes" not in _load(COMPOSE), "no named volumes at all"
 
 

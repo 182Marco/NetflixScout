@@ -104,20 +104,31 @@ def _year_filters(column: str, year_from: int | None, year_to: int | None) -> tu
     return sql, params
 
 
-def filmography(person_id: int, role: str | None, type_: str | None, year_from: int | None, year_to: int | None, order: str, limit: int) -> Query:
+def _language_filter(code: str | None) -> tuple[str, list]:
+    """Works whose ORIGINAL language (TMDb) is `code`: every known code of the work must be `code`. A work with no known code, or with two codes that
+    disagree, matches no code here: a conflict is never resolved by choosing one."""
+    if not code:
+        return "", []
+    return (" AND work_id IN (SELECT work_id FROM v_work_original_language WHERE status = 'known' GROUP BY work_id "
+            "HAVING COUNT(DISTINCT iso639_1) = 1 AND MIN(iso639_1) = ?)", [code])
+
+
+def filmography(person_id: int, role: str | None, type_: str | None, year_from: int | None, year_to: int | None, order: str, limit: int, language: str | None = None) -> Query:
     years, yparams = _year_filters("work_year", year_from, year_to)
     role_sql, rparams = (" AND role = ?", [role]) if role else ("", [])
+    lang_sql, lparams = _language_filter(language)
     direction = "DESC" if order == "desc" else "ASC"
     return (f"SELECT work_id, work_title AS title, work_year AS year, work_kind AS kind, role, character_name FROM v_credit "
-            f"WHERE person_id = ?{role_sql} AND work_kind IN ({_kinds(kinds_for(type_))}){years} "
-            f"ORDER BY work_year {direction}, work_title, role LIMIT {int(limit)}", [person_id, *rparams, *yparams])
+            f"WHERE person_id = ?{role_sql} AND work_kind IN ({_kinds(kinds_for(type_))}){years}{lang_sql} "
+            f"ORDER BY work_year {direction}, work_title, role LIMIT {int(limit)}", [person_id, *rparams, *yparams, *lparams])
 
 
-def filmography_count(person_id: int, role: str | None, type_: str | None, year_from: int | None, year_to: int | None) -> Query:
+def filmography_count(person_id: int, role: str | None, type_: str | None, year_from: int | None, year_to: int | None, language: str | None = None) -> Query:
     years, yparams = _year_filters("work_year", year_from, year_to)
     role_sql, rparams = (" AND role = ?", [role]) if role else ("", [])
-    return (f"SELECT count(DISTINCT work_id) AS works FROM v_credit WHERE person_id = ?{role_sql} AND work_kind IN ({_kinds(kinds_for(type_))}){years}",
-            [person_id, *rparams, *yparams])
+    lang_sql, lparams = _language_filter(language)
+    return (f"SELECT count(DISTINCT work_id) AS works FROM v_credit WHERE person_id = ?{role_sql} AND work_kind IN ({_kinds(kinds_for(type_))}){years}{lang_sql}",
+            [person_id, *rparams, *yparams, *lparams])
 
 
 def cast_of(work_id: int, limit: int) -> Query:
@@ -171,7 +182,7 @@ def _name_clause(patterns: str | Sequence[str]) -> tuple[str, list]:
     return (f"({sql})" if len(items) > 1 else sql), [x for item in items for x in (item, item)]
 
 
-def _award_filters(outcome: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None = None) -> tuple[str, list]:
+def _award_filters(outcome: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None = None, language: str | None = None) -> tuple[str, list]:
     sql, params = _year_filters("ceremony_year", year_from, year_to)
     if outcome:
         sql += " AND outcome = ?"
@@ -180,36 +191,37 @@ def _award_filters(outcome: str | None, year_from: int | None, year_to: int | No
         clause, clause_params = _name_clause(pattern)
         sql += f" AND {clause}"
         params += clause_params
-    return sql, params
+    lang_sql, lparams = _language_filter(language)
+    return sql + lang_sql, [*params, *lparams]
 
 
-def awards_of(column: str, value: int, outcome: str | None, year_from: int | None, year_to: int | None, order: str, limit: int, pattern: str | Sequence[str] | None = None) -> Query:
+def awards_of(column: str, value: int, outcome: str | None, year_from: int | None, year_to: int | None, order: str, limit: int, pattern: str | Sequence[str] | None = None, language: str | None = None) -> Query:
     if column not in {"work_id", "person_id"}:
         raise ValueError("column not allowed")
-    extra, params = _award_filters(outcome, year_from, year_to, pattern)
+    extra, params = _award_filters(outcome, year_from, year_to, pattern, language)
     direction = "DESC" if order == "desc" else "ASC"
     return (f"SELECT {_AWARD_COLUMNS} FROM v_award_result WHERE {column} = ?{extra} ORDER BY ceremony_year {direction}, award, category, outcome DESC LIMIT {int(limit)}",
             [value, *params])
 
 
-def awards_by_name(pattern: str | Sequence[str], exact: str, outcome: str | None, year_from: int | None, year_to: int | None, order: str, limit: int) -> Query:
+def awards_by_name(pattern: str | Sequence[str], exact: str, outcome: str | None, year_from: int | None, year_to: int | None, order: str, limit: int, language: str | None = None) -> Query:
     """Results whose award or category contains `pattern`; within a year the category that IS `exact` comes first ('Oscar al miglior film' before
     'Oscar al miglior film in lingua straniera'). Without it a plain LIMIT would cut the answer in favour of longer names."""
     name, name_params = _name_clause(pattern)
-    extra, params = _award_filters(outcome, year_from, year_to)
+    extra, params = _award_filters(outcome, year_from, year_to, language=language)
     direction = "DESC" if order == "desc" else "ASC"
     return (f"SELECT {_AWARD_COLUMNS} FROM v_award_result WHERE {name}{extra} "
             f"ORDER BY ceremony_year {direction}, lower(category) = ? DESC, category, work_title LIMIT {int(limit)}", [*name_params, *params, exact])
 
 
-def awards_count(column: str | None, value: object, pattern: str | Sequence[str] | None, outcome: str | None, year_from: int | None, year_to: int | None) -> Query:
+def awards_count(column: str | None, value: object, pattern: str | Sequence[str] | None, outcome: str | None, year_from: int | None, year_to: int | None, language: str | None = None) -> Query:
     if column:
         if column not in {"work_id", "person_id"}:
             raise ValueError("column not allowed")
-        extra, params = _award_filters(outcome, year_from, year_to, pattern)
+        extra, params = _award_filters(outcome, year_from, year_to, pattern, language)
         return f"SELECT {_DISTINCT_AWARDS} AS n FROM v_award_result WHERE {column} = ?{extra}", [value, *params]
     name, name_params = _name_clause(pattern or "")
-    extra, params = _award_filters(outcome, year_from, year_to)
+    extra, params = _award_filters(outcome, year_from, year_to, language=language)
     return f"SELECT {_DISTINCT_AWARDS} AS n FROM v_award_result WHERE {name}{extra}", [*name_params, *params]
 
 
@@ -288,11 +300,20 @@ def ratings_of(work_id: int) -> Query:
     return "SELECT source, audience, rating, scale_max, vote_count, as_of FROM v_work_rating WHERE work_id = ? ORDER BY source LIMIT 10", [work_id]
 
 
-def top_rated(type_: str | None, year_from: int | None, year_to: int | None, min_votes: int, limit: int) -> Query:
+def _rating_filter(clauses: Sequence[tuple[str, float]]) -> tuple[str, list]:
+    """Threshold(s) on the IMDb rating (scale 10): operators from a fixed table, values bound. Applied in the WHERE, so before the LIMIT."""
+    ops = {">": ">", ">=": ">=", "<": "<", "<=": "<="}
+    return "".join(f" AND rating {ops[op]} ?" for op, _ in clauses), [value for _, value in clauses]
+
+
+def top_rated(type_: str | None, year_from: int | None, year_to: int | None, min_votes: int, limit: int, language: str | None = None,
+              rating: Sequence[tuple[str, float]] = ()) -> Query:
     years, yparams = _year_filters("work_year", year_from, year_to)
+    lang_sql, lparams = _language_filter(language)
+    rating_sql, rparams = _rating_filter(rating)
     return (f"SELECT work_id, work_title AS title, work_year AS year, work_kind AS kind, rating, scale_max, vote_count, as_of FROM v_work_rating "
-            f"WHERE source = 'imdb-datasets' AND vote_count >= ? AND work_kind IN ({_kinds(kinds_for(type_))}){years} "
-            f"ORDER BY rating DESC, vote_count DESC LIMIT {int(limit)}", [int(min_votes), *yparams])
+            f"WHERE source = 'imdb-datasets' AND vote_count >= ? AND work_kind IN ({_kinds(kinds_for(type_))}){years}{lang_sql}{rating_sql} "
+            f"ORDER BY rating DESC, vote_count DESC LIMIT {int(limit)}", [int(min_votes), *yparams, *lparams, *rparams])
 
 
 def ids_of_entity(entity_id: int) -> Query:

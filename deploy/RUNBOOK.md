@@ -1,20 +1,54 @@
-# Runbook NetflixScout — rilascio, chiave OpenAI, backend, rollback
+# Runbook NetflixScout — rilascio, verifiche, rollback
 
-Stato al 2026-12-06 (branch `release-prep`, nessun commit, CD spenta, nessuna release, produzione intatta).
-Decisioni del proprietario: GHCR pubblico se sicuro; Qdrant resta; nessuna risorsa aggiunta prima di misurare; nessun deploy automatico senza approvazione esplicita.
+Stato al 2026-12-08, dopo la release `7b574ae` distribuita sul server Hetzner. Fonte di verità per lo stato: GitHub
+(run e variabili) e il server (`state/current.env`, `docker ps`, journal del timer). Per la CI/CD di Foodsy vedi il
+repository `deliveBoo`, `CI_CD_PROGRESS.md`.
 
-## 1. Approvazione prima del deploy (da fare tu, su GitHub)
+## 1. Stato verificato
 
-Il job `release` di `.github/workflows/cd-release.yml` dichiara `environment: production`. **GitHub blocca il job e aspetta l'approvazione solo se l'environment ha revisori obbligatori.** Un environment senza regole si crea da solo e non chiede nulla.
+| Voce | Valore | Verificato come |
+|---|---|---|
+| Branch di default | `main` a `7b574ae` (merge PR #10 con la guardia del dispatch) | GitHub |
+| CI su `main` | `ci-tests`, `ci-lint`, `ci-security`, `ci-docker`: `success` su `7b574ae` | run GitHub |
+| `CD_ENABLED` | **`true`** (repository): deploy automatici a ogni CI verde su `main`, con approvazione manuale | `gh variable get` |
+| Environment `production` | revisore `182Marco`, policy dei branch presente | GitHub API |
+| Release `7b574ae` | run `48104187974` (automatico da `main`), approvata, `success` | GitHub |
+| Manifest installato | `commit 7b574ae…`, backend `sha256:e399fb1a…`, frontend `sha256:661ce231…` | bundle GHCR letto e confrontato |
+| Container in esecuzione | backend e frontend sui digest di `7b574ae`; Qdrant invariato (`StartedAt` 2026-12-06) | `docker inspect` |
+| Timer | `netflixscout-release.timer` abilitato e attivo, ogni 5 minuti | `systemctl` |
+| Idempotenza | seconda esecuzione: `up to date: 7b574ae… is running`, nessun riavvio | journal |
 
-1. Repository `182Marco/NetflixScout` → Settings → Environments → New environment → `production`.
-2. Required reviewers → aggiungi il tuo account. Lascia «Prevent self-review» come preferisci: con un solo revisore, quella regola impedirebbe di approvare le proprie release.
-3. Deployment branches: limita a `main`.
-4. Verifica (solo lettura): `curl -s https://api.github.com/repos/182Marco/NetflixScout/environments/production` deve mostrare `protection_rules` con `required_reviewers`. Oggi il repository non ha alcun environment.
+Ultima versione sana precedente: `sha-0e3083ed5e74` (backend `bb54fffd…`, frontend `6f418363…`). Il deploy del
+`7b574ae` ha ricreato backend e frontend; il codice è cambiato solo nel workflow e nei test (nessun cambio applicativo
+tra `0e3083e` e `7b574ae`).
 
-**Prova da fare prima di `CD_ENABLED=true`**: una run di `workflow_dispatch` di `cd-release` deve fermarsi in stato «Waiting» e non costruire nulla finché non la approvi. Oggi la prova non è stata fatta: è un passo tuo.
+## 2. Come parte una release
 
-## 2. GHCR privato (stato reale dal 2026-12-08)
+- **Automatica:** ogni `ci-tests` completato con successo su `main` avvia `cd-release`. Il job `release` aspetta
+  l'approvazione di `production`; dopo l'approvazione costruisce backend e frontend, pubblica il manifest e il bundle su GHCR.
+- **Manuale:** Actions → `cd-release` → *Run workflow* → branch **`main`**. Un dispatch da un altro branch termina nel job
+  `refuse-branch` (nessun environment, nessun permesso `packages`, nessun build e nessun push). Il job `release` verifica
+  anche che `ci-tests` sia verde per lo SHA prima di costruire.
+- **Approvazione:** solo l'environment `production` (revisore `182Marco`). Prima di approvare, controllare nella pagina del
+  run lo SHA, che deve essere l'HEAD di `main`, e che `ci-tests` sia verde.
+- Il server non riceve connessioni dalla CI: legge il manifest da GHCR (credenziali read-only sul server) e distribuisce i
+  digest che il manifest nomina.
+
+## 3. Verifiche dopo una release
+
+Il server (`root`, SSH) esegue già il timer. Verifiche da fare dopo ogni rilascio approvato, senza modificare nulla:
+
+1. Digest: `docker inspect -f '{{.Config.Image}}' netflixscout-backend-1 netflixscout-frontend-1` deve dare i digest del
+   `release.json` nel bundle `ghcr.io/182marco/netflixscout-release:prod`.
+2. Endpoint pubblici: `https://<dominio>/api/health` → `{"status":"ok"}`; `https://<dominio>/api/ready` → `ready` con
+   `film_index` e `series_index` `green` e i conteggi attesi (41.138 e 101.706); la home del frontend → 200.
+3. Qdrant (sola lettura, dalla rete Docker): `wikipedia_films_it_v3` e `wikipedia_series_it_v1` `green` con i conteggi
+   sopra. Non ricreare Qdrant; non eseguire test RAG che consumano OpenAI.
+4. Idempotenza: `systemctl start netflixscout-release.service` su una release già installata deve dire `up to date` e non
+   riavviare nulla (`docker inspect` degli `StartedAt` invariati).
+5. Timer: `systemctl is-active netflixscout-release.timer` → `active`; `systemctl list-timers netflixscout-release.timer`.
+
+### GHCR privato (stato reale dal 2026-12-08)
 
 - I pacchetti `netflixscout-backend`, `marco-m-netflix` e `netflixscout-release` sono **privati** (scelta approvata): l'accesso anonimo dà 401.
 - Il server si autentica con un token classico con SOLO `read:packages`, inserito con `docker login ghcr.io -u 182Marco --password-stdin` (token via stdin, mai in argomenti o in chat). Il file `/root/.docker/config.json` è 600 e la directory `/root/.docker` è 700.
@@ -22,48 +56,46 @@ Il job `release` di `.github/workflows/cd-release.yml` dichiara `environment: pr
 - Controllo immagini (lettura): `docker pull ghcr.io/182marco/netflixscout-release:prod` deve riuscire sul server.
 - Controllo contenuto immagine backend: `docker run --rm --entrypoint sh <immagine> -c 'find /app -maxdepth 2 -name ".*"'` deve elencare solo file di configurazione non segreti (`.env.example`, `.gitignore`, `.dockerignore`, `.gitleaks.toml`).
 
-## 3. Chiave OpenAI (da fare tu, la chiave la inserisci tu)
+## 4. Rollback
 
-Lo script `scripts/rotate_openai_key.sh` legge la chiave da un prompt nascosto, non la stampa, non la mette nella history della shell né nella riga di comando, controlla che abbia la forma `sk-…`, fa un backup privato del file precedente e sostituisce la riga in modo atomico.
+- **Automatico:** lo script (`scripts/pull_release.sh` sul server, `scripts/deploy_remote.sh` nel bundle) torna all'ultimo
+  deploy sano registrato in `/srv/netflixscout/state/current.env` se la nuova release non passa il controllo di salute.
+- **Manuale, ad altra versione:** riattivare i digest precedenti con lo script di deploy in modalità digest (vedi
+  `tests/test_deploy_script.py`: `test_digest_mode_rollback_restores_the_previous_digests_without_pulling`); i digest
+  `sha-0e3083ed5e74` sono quelli in §1. Un rollback del frontend richiede sempre anche il digest del frontend.
+- **Non** fare rollback forzati senza una necessità concreta: un rollback ricrea backend e frontend, Qdrant non si tocca.
 
-Sul server (una volta sola, copia dal repository di controllo, non dal repository pubblico):
+## 5. Chiave OpenAI e backend
 
-```
-ssh root@<IP-del-server>
-mkdir -p /root/ns-ops && chmod 700 /root/ns-ops
-# dal tuo Mac, in un altro terminale: copia i due script (nessun segreto nei file)
-scp scripts/rotate_openai_key.sh scripts/recreate_backend.sh root@<IP-del-server>:/root/ns-ops/
-# sul server
-chmod 700 /root/ns-ops/*.sh
-/root/ns-ops/rotate_openai_key.sh      # digita la chiave al prompt nascosto, poi Invio
-```
-
-Lo script non riavvia nulla. Il backup contiene la chiave **vecchia**: cancellalo quando la chat risponde (`rm /srv/netflixscout/.env.bak-*`).
-
-Verifica senza leggere il file: `grep -c '^OPENAI_API_KEY=' /srv/netflixscout/.env` deve dare `1`; `stat -c '%a' /srv/netflixscout/.env` deve dare `600`.
-
-## 4. Ricreare solo il backend (senza Qdrant)
-
-`scripts/recreate_backend.sh` esegue `docker compose up -d --no-deps --force-recreate backend`: ricrea solo il backend. Non nomina Qdrant, l'edge o i volumi, non fa `down`, non rimuove immagini. Aspetta lo stato `healthy`.
-
-```
-# sul server, dopo la chiave
-BACKEND_IMAGE=netflixscout-backend:tmdb-proxy-fcdf778 /root/ns-ops/recreate_backend.sh
-```
-
-Prima di ogni esecuzione: `docker ps --format '{{.Names}} {{.Status}}'` (Qdrant deve essere `healthy` prima e dopo). Il comando è stato provato con un Docker finto nei test (`tests/test_release_prep.py`), **non** sul server. Il primo uso reale va visto insieme.
-
-## 5. Stato di rollback (aggiornato 2026-12-08)
-
-- Stato registrato: `/srv/netflixscout/state/current.env` contiene il deploy sano `sha-0e3083ed5e74` (digest backend e frontend). Il deploy precedente è stato sostituito da questo; resta la **baseline** manuale `netflixscout-backend:tmdb-proxy-fcdf778` (immagine locale, non rimossa).
-- Rollback automatico: se la nuova release non passa l'health check, `deploy_remote.sh` riavvia i digest registrati in `current.env` precedenti (`state/current.env` viene riscritto solo dopo un deploy sano). Non eseguito con un deploy fallito reale: è verificato offline (`tests/test_deploy_script.py`).
-- Test reale NON eseguito: forzare un rollback richiede di riavviare il backend in produzione due volte. Da fare in una finestra con operatore presente, con un digest GHCR inesistente (il pull fallisce prima di qualunque modifica al compose e attiva il ramo di ripristino).
-- Rollback manuale sempre possibile: `DOMAIN=37-27-199-103.sslip.io /srv/netflixscout/app/scripts/deploy_remote.sh --digests <backend@sha256> <frontend@sha256> <etichetta>` con i digest precedenti, oppure `netflixscout-backend:tmdb-proxy-fcdf778` (§4).
-- Il frontend è ora un servizio del compose (`netflixscout-frontend-1`): un rollback completo richiede i digest di entrambe le immagini.
+- La chiave sta solo in `/srv/netflixscout/.env` (600), mai nei log o nei report. Rotazione con
+  `scripts/rotate_openai_key.sh` (prompt nascosto, backup privato, nessun riavvio). Dopo la rotazione ricreare solo il
+  backend con `scripts/recreate_backend.sh` (`up -d --no-deps --force-recreate backend`); non toccare Qdrant.
+- Verifica senza leggere il file: `grep -c '^OPENAI_API_KEY=' /srv/netflixscout/.env` → `1`;
+  `stat -c '%a' /srv/netflixscout/.env` → `600`.
+- **Non verificato in questa sessione:** lo stato della chiave OpenAI attuale e l'eliminazione dei backup `.env.bak-*`.
+  Verificare a mano prima di chiudere.
 
 ## 6. Cosa NON fare
 
-- Non impostare `CD_ENABLED=true` prima dei punti 1 e 2 (approvazione e GHCR) e di un tuo via libera scritto.
+- Non disattivare `CD_ENABLED` dopo le release: il sistema è pensato per deploy a ogni push su `main` con approvazione.
+- Non approvare un run se lo SHA non è l'HEAD di `main` o se `ci-tests` non è verde.
 - Non eseguire `docker compose down`, `down -v`, `docker volume rm` o `docker image prune`.
 - Non stampare `.env`, `.env.bak-*` o l'output di `docker inspect` sui campi di ambiente.
-- Non modificare Qdrant (`netflixscout-qdrant-1`): nessun comando di questo runbook lo riavvia.
+- Non modificare Qdrant (`netflixscout-qdrant-1`) né Northflank.
+
+## 7. Servizi pubblici e persistenza (2026-12-08)
+
+| Servizio | Dove | Verificato |
+|---|---|---|
+| Backend API | `https://37-27-199-103.sslip.io/api` (Caddy → `ns-backend:8000`, solo `/api/*`) | `/api/health` 200 `{"status":"ok"}` |
+| Readiness | `https://37-27-199-103.sslip.io/api/ready` | `status` `ready`, `film_index` e `series_index` `green` (41.138 e 101.706 punti), `cinema_db` ok |
+| Frontend (VM) | `https://37-27-199-103.sslip.io/` (Caddy → `ns-frontend:80`) | 200 |
+| Frontend (Pages) | `https://182marco.github.io/marco-m-netflix/` (chiama il backend sull'URL sopra) | 200 |
+| Qdrant | rete Docker interna, nessuna porta pubblica; storage `/srv/data/netflixscout/qdrant_storage` (Volume) | `green` nelle collezioni, §3 |
+| Copia cinema | `/srv/data/netflixscout/cinema/cinema.v4.candidate6.sqlite3`, montata in sola lettura nel backend | `cinema_db` ok in `/api/ready` |
+| Secret | `/srv/netflixscout/.env` (sistema, 600), mai sul Volume | §5 |
+
+- **Caddy condiviso con Foodsy** (`deploy/edge/Caddyfile.shared`, progetto `edge`): il sito Foodsy è `https://foodsy.37-27-199-103.sslip.io`. Un restart o una ricreazione di `edge-caddy-1` tocca entrambi i siti; i deploy di NetflixScout non lo ricreano.
+- **Pulizia Docker**: `docker image prune -f` è stato eseguito una volta il 2026-12-08 sul server (solo immagini senza tag e non usate, dopo il cutover Foodsy). Restano le immagini di rollback indicate in §4. Il divieto generico di §6 resta valido: nessun `prune` senza verificare prima i digest di rollback.
+- **Backup**: il progetto in `deploy/host/BACKUP.md` non è ancora implementato. Sul server non risulta alcun timer o job di backup oltre ai due timer di release.
+

@@ -57,10 +57,13 @@ services:
     environment:
       VECTORSTORE_QDRANT_URL: http://qdrant:6333
       CINEMA_DB_PATH: /app/cinema_db/data/cinema.v4.candidate6.sqlite3
+      # the chat archive is written here: a host path on the data volume, owned by the container user (uid 10001)
+      WEB_API_ARCHIVE_PATH: /app/data/archive/archive.sqlite3
       # il frontend su GitHub Pages (HTTPS, base /marco-m-netflix/) chiama il backend da questa origine
       WEB_API_CORS_ORIGINS: https://182marco.github.io
     volumes:
       - /srv/data/netflixscout/cinema/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro
+      - /srv/data/netflixscout/archive:/app/data/archive
     networks:
       internal: {}
       edge:

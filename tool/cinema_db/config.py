@@ -16,6 +16,7 @@ class CinemaDbConfig(BaseModel):
     db_path: str = Field(min_length=1, description="Path of the SQLite file (relative to the repository root, or absolute).")
     max_queries_per_turn: int = Field(ge=1, le=40, description="SQL queries allowed in one turn, shared by every run of the turn.")
     default_limit: int = Field(ge=1, le=50, description="Rows listed when the request gives no limit.")
+    original_language: bool = Field(default=False, description="Experimental: the planner may filter by TMDb's original language (schema-5 file only). Off = the planner schema is unchanged.")
 
 
 SUGGESTED_CONFIG = {"enabled": False, "db_path": "cinema_db/data/cinema.sqlite3", "max_queries_per_turn": 12, "default_limit": 25}

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class MessageRequest(BaseModel):
@@ -16,6 +16,8 @@ class MessageRequest(BaseModel):
 
     content: str
     preferences: Any = None
+    # Client-chosen token of this turn: a Stop names it, so it cannot hit another turn or get lost.
+    turn_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("content")
     @classmethod
@@ -23,3 +25,9 @@ class MessageRequest(BaseModel):
         if not value.strip():
             raise ValueError("content must not be blank")
         return value
+
+
+class CancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    turn_id: str | None = Field(default=None, max_length=64)
