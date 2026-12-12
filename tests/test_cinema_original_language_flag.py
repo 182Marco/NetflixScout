@@ -310,18 +310,28 @@ def test_the_flagged_planner_schema_stays_under_the_limit():
     assert len(json.dumps(planner_schema(original_language=True), separators=(",", ":"))) < MAX_PLANNER_CHARS
 
 
+# Versioned, data-free schema-4 file (MovieLens views included): the test must not depend on the ignored local candidate 6.
+SCHEMA_4_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "cinema_v4_schema_only.sqlite3"
+
+
+def test_the_schema_4_fixture_is_minimal_and_holds_no_data():
+    conn = sqlite3.connect(f"file:{SCHEMA_4_FIXTURE}?mode=ro", uri=True)
+    try:
+        assert conn.execute("SELECT value FROM build_info WHERE key='schema_version'").fetchone()[0] == "4"
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        definitions = {"build_info", "work_kind", "role_type", "relation_type", "id_scheme"}  # vocabularies of the schema itself
+        filled = {t for t in tables if not t.startswith("entity_name_fts_") and conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]}
+        assert filled == definitions  # every other table (works, people, credits, MovieLens rows...) is empty
+        assert {"v_ml_movie", "v_ml_genre", "v_work_tag"} <= {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='view'")}
+    finally:
+        conn.close()
+
+
 def test_without_the_flag_the_planning_instructions_are_byte_identical_to_before_phase_4b():
     import app as A
 
-    # The pinned hash is the prompt built on the default (schema 4) file. Without that git-ignored file `cinema_sql` falls back to
-    # the schema-2 policy and the rules and catalog legitimately differ (this is what CI sees), so the comparison is meaningless.
-    default_db = Path(__file__).resolve().parents[1] / A.CONFIG["cinema_db"]["db_path"]
-    if not default_db.is_file():
-        pytest.skip("the default cinema_db file (schema 4) is not built here: the pinned prompt cannot be reproduced")
-    try:
-        built = A.build_app({})  # the default configuration, as it was before phase 4B
-    except Exception as exc:  # noqa: BLE001 - the reference file may not be in this checkout
-        pytest.skip(f"default configuration cannot be built here: {type(exc).__name__}")
+    # The default configuration, as it was before phase 4B, on the versioned schema-4 fixture (same planner text as candidate 6).
+    built = A.build_app({"cinema_db": {"enabled": True, "db_path": str(SCHEMA_4_FIXTURE)}})
     orch = built["orchestrator"]
     planning = orch._planning_instructions(orch.orchestrator_config.get("allowed_tools"), "", None)
     assert hashlib.sha256(planning.encode()).hexdigest() == NO_FLAG_PLANNING_SHA256
