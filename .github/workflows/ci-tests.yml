@@ -42,7 +42,7 @@ jobs:
       # tiktoken downloads its tokenizer file on first use. The test guard blocks network, so the file is fetched here,
       # in a plain step, and cached; the tests then read it from TIKTOKEN_CACHE_DIR.
       - name: Cache the tokenizer file
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ runner.temp }}/tiktoken
           key: tiktoken-cl100k-${{ hashFiles('requirements-pipelines.txt') }}
