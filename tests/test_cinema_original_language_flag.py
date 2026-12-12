@@ -313,6 +313,11 @@ def test_the_flagged_planner_schema_stays_under_the_limit():
 def test_without_the_flag_the_planning_instructions_are_byte_identical_to_before_phase_4b():
     import app as A
 
+    # The pinned hash is the prompt built on the default (schema 4) file. Without that git-ignored file `cinema_sql` falls back to
+    # the schema-2 policy and the rules and catalog legitimately differ (this is what CI sees), so the comparison is meaningless.
+    default_db = Path(__file__).resolve().parents[1] / A.CONFIG["cinema_db"]["db_path"]
+    if not default_db.is_file():
+        pytest.skip("the default cinema_db file (schema 4) is not built here: the pinned prompt cannot be reproduced")
     try:
         built = A.build_app({})  # the default configuration, as it was before phase 4B
     except Exception as exc:  # noqa: BLE001 - the reference file may not be in this checkout
