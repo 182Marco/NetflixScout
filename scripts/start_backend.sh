@@ -7,6 +7,23 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PORT="${PORT:-8000}"
+# Original-language filter and awards ranking (candidate 7, TMDb original language): ON by default when the candidate passes its checks (schema 5 and the
+# verified data digest, `python -m tool.cinema_db.experimental`). Never forced: a CINEMA_DB_ORIGINAL_LANGUAGE set by the caller (0 = off) wins, a caller's
+# CINEMA_DB_PATH or CINEMA_DB_ENABLED=0 keeps the reference database, and a candidate that fails its checks leaves the flag unset (reference candidate 6).
+if [ -z "${CINEMA_DB_ORIGINAL_LANGUAGE+x}" ]; then
+  if [ -n "${CINEMA_DB_PATH:-}" ] || [ "${CINEMA_DB_ENABLED:-}" = "0" ]; then
+    echo "Original-language database NOT selected: CINEMA_DB_PATH or CINEMA_DB_ENABLED=0 is set (reference database)." >&2
+  elif [ -x "$ROOT/.venv/bin/python" ] && CANDIDATE="$(cd "$ROOT" && .venv/bin/python -m tool.cinema_db.experimental ${CINEMA_DB_EXPERIMENTAL_PATH:+"$CINEMA_DB_EXPERIMENTAL_PATH"} 2>&1)"; then
+    export CINEMA_DB_ORIGINAL_LANGUAGE=1
+    echo "Original-language database: candidate 7 verified ($CANDIDATE); CINEMA_DB_ORIGINAL_LANGUAGE=1." >&2
+  else
+    echo "Original-language database NOT selected, using the reference database: ${CANDIDATE:-.venv missing}" >&2
+  fi
+fi
+if [ "${START_BACKEND_DRY_RUN:-}" = "1" ]; then  # decisions only (used by tests/test_start_backend_script.py): nothing is started
+  echo "CINEMA_DB_ORIGINAL_LANGUAGE=${CINEMA_DB_ORIGINAL_LANGUAGE:-unset}"
+  exit 0
+fi
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   echo "Port $PORT is already in use:" >&2
   lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >&2

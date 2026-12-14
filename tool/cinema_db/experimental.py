@@ -47,3 +47,12 @@ LANGUAGE_RELATIONS = frozenset({"work_language", "work_original_language", "v_wo
 def blocked_language_relations(read: tuple[str, ...]) -> tuple[str, ...]:
     """The language relations among the relations a validated statement reads (empty when the statement is independent of work languages)."""
     return tuple(sorted(set(read) & LANGUAGE_RELATIONS))
+
+
+if __name__ == "__main__":  # `python -m tool.cinema_db.experimental [PATH]`: exit 0 and print the path when it is the verified candidate 7, else exit 1 and print the reason (read-only)
+    import sys
+
+    target = sys.argv[1] if len(sys.argv) > 1 else str(DEFAULT_PATH)
+    reason = check_file(target)
+    print(reason if reason else target)
+    sys.exit(1 if reason else 0)
