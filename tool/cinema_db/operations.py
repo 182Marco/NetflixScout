@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import queries as Q
-from .constants import IDS_FOR_FIRST, MAX_LIMIT, ML_MIN_RATINGS, SERIES_KINDS
+from .constants import IDS_FOR_FIRST, MAX_LIMIT, ML_MIN_RATINGS, RANKING_DEFAULT_LIMIT, RANKING_MAX_LIMIT, SERIES_KINDS
 from .models import CinemaSqlInput, parse_rating
 from .names import normalize_name
 from .resolve import AMBIGUOUS, NOT_FOUND, RESOLVED, UNVERIFIED, Resolution, resolve_named, resolve_person, resolve_work
@@ -253,6 +253,30 @@ def _awards_with_people(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(grouped.values())
 
 
+def awards_ranking(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
+    """Works ordered by the number of distinct awards WON, counted by the database. The original-language filter (TMDb, one verified code per work) sits in the
+    same WHERE as the count, so it narrows the rows before they are grouped and ranked; works without a verified language are never ranked, only counted."""
+    shown_limit = min(request.limit or RANKING_DEFAULT_LIMIT, RANKING_MAX_LIMIT)
+    type_ = request.type or "film"
+    pattern = _award_patterns(request.award) if request.award and normalize_name(request.award) else None
+    rows = session.rows(*Q.awards_ranking(type_, request.year_from, request.year_to, pattern, request.min_awards or 1, shown_limit, request.original_language))
+    cut = len(rows) > shown_limit
+    tie_cut = cut and rows[shown_limit]["awards_won"] == rows[shown_limit - 1]["awards_won"]
+    rows = rows[:shown_limit]
+    ids = [r["work_id"] for r in rows]
+    originals = {r["work_id"]: r["original_title"] for i in range(0, len(ids), IDS_FOR_FIRST) for r in session.rows(*Q.original_titles(ids[i:i + IDS_FOR_FIRST]))}  # the SQL guard allows 16 parameters
+    ranking = [{"position": i, "work_id": r["work_id"], "title": r["title"], "original_title": originals.get(r["work_id"]) or r["title"], "year": r["year"],
+                "awards_won": r["awards_won"]} for i, r in enumerate(rows, start=1)]
+    data: dict[str, Any] = {"ranking": ranking, "counted": "awards_won", "type": type_, "min_awards": request.min_awards or 1}
+    notes = ["awards_ranking"] + _language_notes(request)
+    if request.original_language:
+        unverified = session.rows(*Q.awards_ranking_unverified(type_, request.year_from, request.year_to, pattern))[0]["works"]
+        data["works_without_verified_language"] = unverified
+        notes.append("ranking_no_language")
+    notes += (["ranking_tie_cut"] if tie_cut else []) + (["limit"] if cut else []) + ["coverage"]
+    return _empty_or_ok(ranking, "no_award_wins_recorded", data=data, shown=len(ranking), truncated=cut, notes=notes)
+
+
 # ---- series ------------------------------------------------------------------------------------------------------------------------
 def series(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
     scoped = request if request.type else request.model_copy(update={"type": "series"})
@@ -455,5 +479,5 @@ def sql(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
 
 OPERATIONS: dict[str, Callable[[CinemaSqlInput, Session, int], OpResult]] = {
     "find_work": find_work, "work_card": work_card, "find_person": find_person, "filmography": filmography, "cast": cast, "crew": crew,
-    "collaborations": collaborations, "awards": awards, "series": series, "companies": companies, "franchise": franchise, "relations": relations, "ratings": ratings, "movielens": movielens, "provenance": provenance, "sql": sql,
+    "collaborations": collaborations, "awards": awards, "series": series, "companies": companies, "franchise": franchise, "relations": relations, "ratings": ratings, "movielens": movielens, "provenance": provenance, "sql": sql, "awards_ranking": awards_ranking,
 }

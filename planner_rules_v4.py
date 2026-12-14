@@ -67,6 +67,10 @@ ORIGINAL_LANGUAGE_RULE = (
     "Usalo con operation awards (senza title né work_id), filmography (di una persona) e ratings (senza title). Per «film in lingua tedesca che hanno vinto un Oscar», "
     "«film italiani premiati», «voto IMDb dei film tedeschi» usa awards o ratings con original_language e outcome won quando la domanda dice «vinto»: "
     "NON scrivere operation sql per queste richieste, perché il SQL libero non applica il filtro e non ne ripete la logica. "
+    "CLASSIFICHE PER PREMI: «i 10 film più premiati», «film con almeno 5 premi vinti», «i film tedeschi con più premi» = operation awards_ranking (mai awards, che elenca premi senza classificarli, e mai sql): "
+    "original_language se la lingua è indicata, limit = il numero chiesto (default 10, massimo 20), min_awards per «almeno N premi», award per un premio preciso, year_from e year_to sono anni di cerimonia, type film se non diversamente. "
+    "Conta SOLO i premi vinti: per le candidature («più candidati», «più nomination») awards_ranking non esiste, dillo senza improvvisare un'altra classifica. "
+    "Il limite temporale dell'archivio (opere dopo il 2019 incomplete) è un limite dei dati: non è un filtro, non aggiungere year_to per questo. "
     "I premi Oscar si cercano con award «Oscar»: includono anche gli Oscar onorari (registrati con categoria «Oscar onorario»). "
     "Anni: per awards year_from e year_to sono ANNI DI CERIMONIA. Se l'utente dice «nel 2018» per dei premi, usa la cerimonia 2018 e dillo nella risposta "
     "(cerimonia 2018, film del 2017); se intende l'anno di uscita, dichiara che il filtro vale per la cerimonia. "
@@ -78,5 +82,8 @@ ORIGINAL_LANGUAGE_RULE = (
 ORIGINAL_LANGUAGE_FINAL = (
     " Con original_language la lista comprende solo le opere la cui lingua originale registrata è quella richiesta e non ha codici in conflitto: "
     "dillo in una frase e non presentarla come l'elenco completo di quella lingua (il catalogo è incompleto e alcune opere non hanno lingua nota). "
+    "Con awards_ranking riporta posizione, titolo, anno e awards_won ESATTAMENTE come ricevuti, nell'ordine ricevuto, senza aggiungere, togliere o ricalcolare film e conteggi; "
+    "sono premi VINTI registrati nell'archivio (non candidature) e la classifica non è completa né definitiva: dillo, con il limite dei dati dopo il 2019. "
+    "Se works_without_verified_language è maggiore di zero, di' che quelle opere non sono in classifica perché la lingua originale non è verificata. Se c'è una nota di parità, dichiaralo. "
     "Con rating (rating_filter) la lista è già filtrata dal tool: dichiara la soglia usata e non filtrare né riordinare."
 )

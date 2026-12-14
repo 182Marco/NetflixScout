@@ -94,7 +94,7 @@ def test_with_the_flag_the_field_is_described_and_both_schemas_stay_under_the_li
 
 def test_the_flag_schema_keeps_every_operation_and_enum_of_the_plain_schema():
     plain, flagged = planner_schema(), planner_schema(original_language=True)
-    assert plain["properties"]["operation"]["enum"] == flagged["properties"]["operation"]["enum"]
+    assert plain["properties"]["operation"]["enum"] + ["awards_ranking"] == flagged["properties"]["operation"]["enum"]  # the ranking exists only with the flag
     assert set(plain["properties"]) <= set(flagged["properties"])
 
 

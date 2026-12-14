@@ -1,3 +1,6 @@
+# CHECKPOINT 2026-12-14 — CLASSIFICA PER PREMI VINTI E AVVIO CON LA CANDIDATA 7
+Operazione `awards_ranking` di `cinema_sql` (solo con `CINEMA_DB_ORIGINAL_LANGUAGE=1`, filtro lingua TMDb prima di conteggio e ordinamento, solo premi vinti distinti, limite 10 default e 20 massimo) e `scripts/start_backend.sh` che accende il flag solo se la candidata 7 passa le verifiche. Dettagli, test e cosa resta da fare (riavvio del backend 8000, valutazione live del planner): `docs/cinema_db/ORIGINAL_LANGUAGE_IMPLEMENTATION.md` §22. Non committato.
+
 # FASE 25 — PULIZIA DEL LEGACY (2026-11-16) — RIPRENDERE DA `docs/cinema_db/NEXT_SESSION.md`
 Eliminati (non committato): tool `movie_db_search` e `tool/tmdb/work_type.py`, `data_coverage.py`, ingestione MovieLens, step `db_query`, strategie Cohere/BM25 delle pipeline, harness live delle fasi 6–9, `docs/qdrant_migration/`, rapporti `PHASE*`, dati locali (Chroma, `dataset/`, `qdrant_rebuild`, tutte le build di `cinema_db/data/` tranne la candidata 6, `cinema.sqlite3`, `wikidata_phase4`, `imdb_snapshot`, `audit_*`). Elenco, residui e decisioni aperte in `NEXT_SESSION.md`. Le sezioni sotto sono storia: i file e i comandi che citano (candidate 2–5, file v3, rapporti di fase, `run_live*`) non esistono più.
 

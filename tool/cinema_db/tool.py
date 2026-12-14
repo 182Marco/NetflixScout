@@ -109,11 +109,9 @@ _DESCRIPTION = description_for(POLICY)
 # With the original-language filter (experimental) the planner schema has to stay under 4,100 characters. This is the shorter wording of the
 # `operation` description for that variant only; the plain schema keeps the model's own wording (its hash is pinned by the tests).
 FLAGGED_OPERATION_DESCRIPTION = (
-    "find_work/find_person: identify (ids, alternatives). work_card: facts. filmography: works of `person`. cast/crew: of a work. "
-    "collaborations: `person` and `person_b` (null: top partners). awards: of a work, person or `award`. series: seasons/episodes of `season` "
-    "(dates: tvmaze_search). companies: of a work or `company`. franchise: of a work or name. relations: source, series order. "
-    "ratings: audience ratings (no work: best rated, by year_from/year_to/type/min_votes). movielens: MovieLens lists (`ml_mode`). "
-    "provenance: ids, identity level, alternatives. sql: one SELECT on the views."
+    "find_work/find_person: identify. work_card: facts. filmography: of `person`. cast/crew: of a work. collaborations: `person`, `person_b` (null: top partners). "
+    "awards: of a work, person or `award`. series: `season` episodes (dates: tvmaze_search). companies/franchise: of a work or name. relations: source, order. "
+    "ratings: audience ratings (no work: best rated). movielens: `ml_mode`. awards_ranking: works by awards WON, never sql. provenance: ids, identity. sql: one SELECT on the views."
 )
 
 
@@ -124,6 +122,8 @@ FLAGGED_FIELD_DESCRIPTIONS = {
     "type": "film (incl. shorts, TV films) or series. Films only: film (ratings, by_tag: else both).",
     "ml_mode": "movielens mode (the values are listed).",
     "original_language": "ORIGINAL (not spoken) language, ISO 639-1: de, it. Not for single works.",
+    "year": "Release year, if given.", "director": "Director, if given.", "birth_year": "Birth year, if given.",
+    "imdb_id": "IMDb title id, if given or from a step.", "min_votes": "Min votes (ratings 1000, movielens 50).",
 }
 
 
@@ -135,8 +135,10 @@ def planner_schema(original_language: bool = False) -> dict[str, Any]:
     schema.pop("title", None)
     props = {}
     for name, prop in schema["properties"].items():
-        if name in {"original_language", "rating"} and not original_language:
+        if name in {"original_language", "rating", "min_awards"} and not original_language:
             continue
+        if name == "operation" and not original_language:
+            prop = {**prop, "enum": [v for v in prop["enum"] if v != "awards_ranking"]}  # the operation exists only with the flag: the plain schema is byte-identical
         if name == "operation" and original_language:
             prop = {**prop, "description": FLAGGED_OPERATION_DESCRIPTION}  # the same operations, shorter wording: the flagged schema must stay under the planner limit
         if name in FLAGGED_FIELD_DESCRIPTIONS and original_language:
@@ -262,6 +264,10 @@ class CinemaSqlTool:
             return _failure(query, "invalid_request", errors=describe_validation_errors(exc))
         if request.original_language is not None and not self.original_language:  # the planner never sees the field without the flag; a direct call is refused
             return _failure(request.query, "original_language_unavailable", operation=request.operation)
+        if request.operation == "awards_ranking" and not self.original_language:  # same gate: the planner never sees the operation without the flag
+            return _failure(request.query, "ranking_unavailable", operation=request.operation)
+        if request.min_awards is not None and not self.original_language:
+            return _failure(request.query, "ranking_unavailable", operation=request.operation)
         if request.rating is not None and not self.original_language:  # same gate as the original-language filter: the planner never sees the field without the flag
             return _failure(request.query, "rating_unavailable", operation=request.operation)
         if self.original_language and request.operation == "sql":  # EXPERIMENTAL: free SQL may not read the work-language relations (see experimental.py)

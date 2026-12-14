@@ -139,9 +139,9 @@ def test_with_the_flag_the_schema_has_the_field_and_stays_under_the_limit():
     assert "IMDb" in schema["properties"]["rating"]["description"]
     assert len(_compact(schema)) < MAX_PLANNER_CHARS
     plain = planner_schema()
-    assert plain["properties"]["operation"]["enum"] == schema["properties"]["operation"]["enum"]
-    assert set(plain["properties"]) | {"original_language", "rating"} == set(schema["properties"])
-    for name in plain["properties"]:  # shorter wording only: the same fields keep their type and enum
+    assert plain["properties"]["operation"]["enum"] + ["awards_ranking"] == schema["properties"]["operation"]["enum"]
+    assert set(plain["properties"]) | {"original_language", "rating", "min_awards"} == set(schema["properties"])
+    for name in set(plain["properties"]) - {"operation"}:  # shorter wording only: the same fields keep their type and enum (`operation` gains awards_ranking, checked above)
         assert {k: v for k, v in plain["properties"][name].items() if k != "description"} == {k: v for k, v in schema["properties"][name].items() if k != "description"}
 
 

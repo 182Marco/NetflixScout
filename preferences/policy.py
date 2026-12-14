@@ -129,6 +129,11 @@ class SettingsPolicy:
             if given not in (None, wanted):
                 return StepVerdict(None, "content_type")
             return StepVerdict({**arguments, "type": wanted}, "content_type", changed=True) if given is None else StepVerdict(dict(arguments))
+        if operation == "awards_ranking":  # a ranking of works: `type` decides (the tool ranks films when it is empty)
+            given = arguments.get("type")
+            if given not in (None, wanted):
+                return StepVerdict(None, "content_type")
+            return StepVerdict({**arguments, "type": wanted}, "content_type", changed=True) if given is None else StepVerdict(dict(arguments))
         if operation == "ratings" and not any(arguments.get(k) for k in ("title", "work_id", "imdb_id", "tmdb_id", "wikidata_id")):  # the ranking of titles (FASE 22: type decides)
             given = arguments.get("type")
             if given not in (None, wanted):

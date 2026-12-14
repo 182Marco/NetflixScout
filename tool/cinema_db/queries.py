@@ -225,6 +225,45 @@ def awards_count(column: str | None, value: object, pattern: str | Sequence[str]
     return f"SELECT {_DISTINCT_AWARDS} AS n FROM v_award_result WHERE {name}{extra}", [*name_params, *params]
 
 
+# ---- ranking of works by awards WON ---------------------------------------------------------------------------------------------
+# One distinct award = ceremony year + award + category (+ the work): the rows of a prize shared by several people are one award, and a film that won
+# Best Picture and Best Director has two. Computed here, by the database, never by the model.
+_WON_AWARD = "count(DISTINCT coalesce(ceremony_year, '') || '|' || coalesce(award, '') || '|' || coalesce(category, ''))"
+
+
+def _ranking_scope(type_: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None) -> tuple[str, list]:
+    """WHERE of the ranking WITHOUT the language: wins of works of the requested kind in the requested ceremony years (and award names)."""
+    years, params = _year_filters("ceremony_year", year_from, year_to)
+    sql = f"outcome = 'won' AND work_id IS NOT NULL AND work_id IN (SELECT work_id FROM v_work WHERE kind IN ({_kinds(kinds_for(type_))})){years}"
+    if pattern:
+        clause, clause_params = _name_clause(pattern)
+        sql += f" AND {clause}"
+        params += clause_params
+    return sql, params
+
+
+def awards_ranking(type_: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None, min_awards: int, limit: int,
+                   language: str | None = None) -> Query:
+    """Works ordered by the number of distinct awards WON. The language filter is part of the WHERE, so it narrows the rows BEFORE they are counted and ranked.
+    Ties: earlier year, then title, then id (deterministic). One more row than `limit` is read to know whether the list was cut and whether the cut splits a tie."""
+    scope, params = _ranking_scope(type_, year_from, year_to, pattern)
+    lang_sql, lparams = _language_filter(language)
+    return (f"SELECT work_id, work_title AS title, work_year AS year, {_WON_AWARD} AS awards_won FROM v_award_result WHERE {scope}{lang_sql} "
+            f"GROUP BY work_id, work_title, work_year HAVING {_WON_AWARD} >= ? "
+            f"ORDER BY awards_won DESC, work_year ASC, work_title ASC, work_id ASC LIMIT {int(limit) + 1}", [*params, *lparams, int(min_awards)])
+
+
+def awards_ranking_unverified(type_: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None) -> Query:
+    """Works with wins in the same scope that the language filter can never list: no known original language, or codes that disagree."""
+    scope, params = _ranking_scope(type_, year_from, year_to, pattern)
+    return (f"SELECT count(DISTINCT work_id) AS works FROM v_award_result WHERE {scope} AND work_id NOT IN "
+            f"(SELECT work_id FROM v_work_original_language WHERE status = 'known' GROUP BY work_id HAVING COUNT(DISTINCT iso639_1) = 1)", params)
+
+
+def original_titles(work_ids: Sequence[int]) -> Query:
+    return f"SELECT work_id, original_title FROM v_work WHERE work_id IN ({_marks(len(work_ids))}) LIMIT {len(work_ids)}", list(work_ids)
+
+
 # ---- series ---------------------------------------------------------------------------------------------------------------------
 def seasons_of(series_id: int, limit: int) -> Query:
     return (f"SELECT work_id, season_number, title, year FROM v_work WHERE parent_work_id = ? AND kind = 'season' "

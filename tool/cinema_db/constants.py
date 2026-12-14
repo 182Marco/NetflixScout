@@ -20,6 +20,8 @@ UNVERIFIED_LANGUAGE_CODES = ('cn', 'xx')
 MAX_CANDIDATES = 5        # alternatives listed when a name is ambiguous or only similar
 CANDIDATE_FETCH = 12      # rows read to find them (names repeat: the same entity has several names)
 DEFAULT_LIMIT = 25
+RANKING_DEFAULT_LIMIT = 10  # awards_ranking: rows when the planner gives none
+RANKING_MAX_LIMIT = 20      # awards_ranking: never more, whatever `limit` says
 MAX_LIMIT = 50            # the SQL guard never returns more
 TURNS_REMEMBERED = 16     # turn budgets kept in memory
 MAX_TEXT_CHARS = 200
@@ -29,6 +31,9 @@ LICENSE_TEXT = "Contains data from Wikipedia (CC BY-SA 4.0) and Wikidata (CC0 1.
 
 # The one place that says what the local data cannot prove. Codes are stable; the text reaches the model.
 NOTES = {
+    "awards_ranking": "Ranking of works by the number of distinct awards WON (never nominations) recorded in the local archive, counted by the database: it is a ranking of the recorded awards, not of all the prizes a film ever won, and it is not a complete or definitive list (awards come from Wikidata statements; recent works, after 2019, are incomplete). Each item has awards_won; say that the count is of recorded wins and keep the order received.",
+    "ranking_no_language": "Works with wins whose original language is unknown or recorded with conflicting codes are NOT ranked: the count of those works is in works_without_verified_language. Say that the ranking covers only the works with a verified original language.",
+    "ranking_tie_cut": "The last listed work is tied with the next one that was cut off: the ties are ordered by year, then title, and others with the same awards_won are not shown.",
     "cast_order_partial": "The first credited people carry the billing order of IMDb (billing_order, 1 = top billed); the credits without it come from other sources, unordered, and the cast may be partial. Present the ordered ones as the lead cast (in billing order); do not rank the others.",
     "coverage": "The local catalogue holds films and series that have a Wikipedia page; recent works (after 2019) are incomplete. A missing item or credit does not prove it does not exist.",
     "cast_order": "The cast is listed without billing order (the order of the credits is not recorded) and may be partial.",
