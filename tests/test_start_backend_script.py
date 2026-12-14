@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -46,5 +47,5 @@ def test_the_caller_wins():
 
 
 def test_the_check_command_reports_a_missing_file(tmp_path: Path):
-    result = subprocess.run([str(ROOT / ".venv" / "bin" / "python"), "-m", "tool.cinema_db.experimental", str(tmp_path / "missing.sqlite3")], cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-m", "tool.cinema_db.experimental", str(tmp_path / "missing.sqlite3")], cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 1 and "does not exist" in result.stdout
