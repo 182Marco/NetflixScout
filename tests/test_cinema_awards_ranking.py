@@ -268,6 +268,13 @@ def test_the_real_candidate_ranks_german_films_with_the_database_counts():
         conn.close()
 
 
+@pytest.mark.skipif(not REAL_CANDIDATE7.is_file(), reason="candidate 7 is not on this machine")
+def test_the_ranked_works_carry_their_imdb_id_for_the_poster_cards():
+    ranking = _body(_run(_tool(REAL_CANDIDATE7), original_language="de"))["ranking"]
+    with_id = [r for r in ranking if str(r.get("imdb_id", "")).startswith("tt")]
+    assert ranking and len(with_id) >= len(ranking) * 0.8
+
+
 # ---- the application with the flag (real candidate 7 / reference file; no Qdrant, no network) ----------------------------------------------
 
 def _tool_of(application: dict) -> CinemaSqlTool:

@@ -1199,6 +1199,18 @@ const TREE = D("NetflixScout", {}, [
         s: `Marca il package.`,
         d: `Nessun codice.`,
       }),
+      F("mentions.py", {
+        L: "web",
+        s: `Dove la risposta nomina un'opera e se la presenta (funzioni pure).`,
+        d: `<code>fold</code> (stessa lunghezza del testo), <code>name_forms</code> (titolo, titolo originale, alias italiani), <code>presenting_mention</code>: parole intere, negazione solo nella stessa proposizione, anno per gli omonimi, segnale nel testo per i titoli che sono parole comuni («Her», «It», «Noi»).`,
+        dep: [],
+      }),
+      F("scan_answer.py", {
+        L: "web",
+        s: `Le schede decise dal testo della risposta, non dal modello.`,
+        d: `<code>scan_answer(answer, index, skip)</code>: riferimenti TMDb per le opere dei risultati del turno che la risposta presenta e il modello non ha elencato (max 12, nell'ordine del testo). Mai un titolo fuori dall'indice.`,
+        dep: ["web_lists/select/mentions.py", "web_lists/schema/llm/list_ref.py"],
+      }),
       F("select_refs.py", {
         L: "web",
         s: `Quali riferimenti sono accettati: solo quelli che la risposta presenta davvero.`,

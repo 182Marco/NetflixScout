@@ -267,6 +267,8 @@ def awards_ranking(request: CinemaSqlInput, session: Session, limit: int) -> OpR
     originals = {r["work_id"]: r["original_title"] for i in range(0, len(ids), IDS_FOR_FIRST) for r in session.rows(*Q.original_titles(ids[i:i + IDS_FOR_FIRST]))}  # the SQL guard allows 16 parameters
     ranking = [{"position": i, "work_id": r["work_id"], "title": r["title"], "original_title": originals.get(r["work_id"]) or r["title"], "year": r["year"],
                 "awards_won": r["awards_won"]} for i, r in enumerate(rows, start=1)]
+    for i in range(0, len(ranking), IDS_FOR_FIRST):  # imdb_id and tmdb_id of every ranked work (the SQL guard allows 16 parameters): the poster cards are looked up by IMDb id
+        _with_ids(session, ranking[i:i + IDS_FOR_FIRST])
     data: dict[str, Any] = {"ranking": ranking, "counted": "awards_won", "type": type_, "min_awards": request.min_awards or 1}
     notes = ["awards_ranking"] + _language_notes(request)
     if request.original_language:
@@ -377,6 +379,8 @@ def relations(request: CinemaSqlInput, session: Session, limit: int) -> OpResult
     rows = session.rows(*Q.relations_of(res.entity["work_id"], limit))
     listed = [{"relation": r["relation_label"], "direction": r["direction"], "work_id": r["related_work_id"], "title": r["related_title"],
                "kind": r["related_kind"], "year": r["related_year"], "nature": relation_nature(r["relation"], r["direction"], res.entity.get("kind"), r["related_kind"])} for r in rows]
+    for i in range(0, len(listed), IDS_FOR_FIRST):  # the related works are in the catalogue: their IMDb/TMDb ids come from it (the poster cards are looked up by id)
+        _with_ids(session, listed[i:i + IDS_FOR_FIRST])
     return _empty_or_ok(listed, "no_relation_recorded", subject={"kind": "work", **res.entity}, data={"relations": listed}, shown=len(listed),
                         truncated=len(rows) >= limit, notes=["relations"], via=res.via)
 

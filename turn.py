@@ -31,6 +31,8 @@ STEP_TVMAZE_CALLS = "tvmaze_calls"
 STEP_WIKIPEDIA_CALLS = "wikipedia_calls"
 STEP_WIKIDATA_CALLS = "wikidata_calls"
 STEP_CINEMA_SQL_CALLS = "cinema_sql_calls"
+# Works of the turn that got no poster card, with the reason (only when there is one): a missing card is never silent.
+STEP_POSTERS = "posters"
 STEP_SERIES_RAG = "series_index"  # wire name of the step, kept: the web frontend (another repository) renders this kind
 
 # Tool parameter set by `handle_query` with the turn language (ISO 639-1 code of the latest

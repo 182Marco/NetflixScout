@@ -26,6 +26,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .budget import CallBudget
 from .errors import TmdbConfigError
 from .models.enums import ExternalSource, TmdbOperation
 from .models.requests import TmdbRequest
@@ -74,6 +75,37 @@ def select_candidates(chunks: list[Any], max_candidates: int) -> list[Candidate]
         imdb = chunk.get("imdb_id") if isinstance(chunk.get("imdb_id"), str) else None
         selected.append(Candidate(rank=len(selected) + 1, title=title, year=year, cast=cast, imdb_id=imdb))
     return selected
+
+
+IMDB_TITLE_ID = re.compile(r"tt\d{7,9}")
+
+
+def metadata_candidates(metadata: Any, limit: int = 200) -> list[dict[str, Any]]:
+    """Works with an IMDb title id found anywhere in a tool's `metadata` (cinema_sql lists, OMDb, Wikidata, TVmaze), in reading order.
+
+    A dict counts when it has an `imdb_id` of the form `tt...` and a title (`title`, or `name` for TVmaze); the year comes from `year`,
+    `release_year` or `premiered`. The id is the identity, as for the film index: nothing is searched by title.
+    """
+    found: dict[str, dict[str, Any]] = {}
+
+    def walk(node: Any) -> None:
+        if len(found) >= limit:
+            return
+        if isinstance(node, dict):
+            imdb = node.get("imdb_id")
+            title = node.get("title") if isinstance(node.get("title"), str) else node.get("name")
+            if isinstance(imdb, str) and IMDB_TITLE_ID.fullmatch(imdb) and isinstance(title, str) and title.strip():
+                year = node.get("year") or node.get("release_year") or node.get("premiered")
+                found.setdefault(imdb, {"title": title, "release_year": str(year or ""), "imdb_id": imdb})
+            for key, value in node.items():
+                if key != ENRICHMENT_KEY:
+                    walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(metadata)
+    return list(found.values())
 
 
 def titles_match(wanted: str, entity: Entity) -> bool:
@@ -154,6 +186,17 @@ def _rag_title_forms(title: str) -> list[str]:
     return list(dict.fromkeys(form for form in (title, plain) if form))
 
 
+def _outcome_of_the_title(outcome: RequestOutcome, title: str) -> RequestOutcome:
+    """The outcome narrowed to the entity whose title or original title is one of the forms of `title`; unchanged when none is, or when there is only one."""
+    if len(outcome.items) < 2:
+        return outcome
+    forms = {normalize_name(form) for form in _rag_title_forms(title)} - {""}
+    for entity in outcome.items:
+        if forms & ({normalize_name(entity.title), normalize_name(entity.original_title)} - {""}):
+            return outcome.model_copy(update={"items": [entity]})
+    return outcome
+
+
 def _attach(tool_result: dict[str, Any], enrichment: dict[str, Any], trace: list[dict[str, Any]]) -> dict[str, Any]:
     """Copy of the result with the enrichment in `metadata` and the calls in `trace`; chunks untouched."""
     return {
@@ -172,10 +215,17 @@ class TmdbRagEnricher:
     # True with the film index: only the films the RAG RETURNED, by IMDb id (`/find`, one call each), for the poster and the TMDb id.
     # A film without an IMDb id is skipped; there is never a search by title, and nothing is attributed on a title match.
     by_imdb_only: bool = False
+    # With a number, the lookups draw on their OWN budget of that many calls per enrichment (poster cards must not compete with `tmdb_search`).
+    poster_calls: int | None = None
+    # True for the tools that return no chunks (cinema_sql, OMDb, Wikidata, TVmaze): the candidates are the works with an IMDb id in `metadata`.
+    from_metadata: bool = False
 
     def enrich(self, *, tool_result: dict[str, Any]) -> dict[str, Any]:
         # the film index returns `chunks`; the series search returns no chunks (they would reach the prompt) and lists its identified results in `enrich_candidates`
-        candidates = select_candidates(tool_result.get("chunks") or tool_result.get("enrich_candidates") or [], self.max_candidates)
+        rows_in = tool_result.get("chunks") or tool_result.get("enrich_candidates") or []
+        if not rows_in and self.from_metadata:
+            rows_in = metadata_candidates(tool_result.get("metadata"))
+        candidates = select_candidates(rows_in, self.max_candidates)
         if not candidates:
             return tool_result
         try:
@@ -189,6 +239,7 @@ class TmdbRagEnricher:
             credentials,
             api_language=REFERENCE_LANGUAGE,
             turn_id=tool_result.get("turn_id"),
+            budget=CallBudget(self.poster_calls) if self.poster_calls else None,
         )
         ctx.strict_identity = True
         ctx.year_after_search = True
@@ -253,6 +304,8 @@ class TmdbRagEnricher:
             elif not outcome.items:
                 rows.append({**row, "status": "not_found"})
             else:
+                # An IMDb id can come back as a movie and a series (or a stray record): take the one that has the candidate's title.
+                outcome = _outcome_of_the_title(outcome, candidate.title)
                 # The reference the web lists read ("TMDb movie/NNN"): without it the model has no id to point to and no poster card is built.
                 entity = outcome.items[0]
                 rows.append({**row, "status": "matched", "matched_by": "imdb_id", "tmdb_ref": f"TMDb {entity.kind}/{entity.tmdb_id}"})
@@ -262,3 +315,105 @@ class TmdbRagEnricher:
         enrichment = {"source": "TMDb", "mode": "imdb", "status": "ok" if matched == len(rows) else "partial" if matched else "none", "candidates": rows}
         cards = [{**card, "aliases": aliases[card["id"]]} if card.get("id") in aliases else card for card in tmdb_cards(cards_from)]
         return _attach(tool_result, enrichment, build_tmdb_trace(ctx.recorder.calls, [], cards))
+
+
+MAX_TITLE_REFS = 6
+TITLE_SOURCE = "title"
+# `kind` of the works a title lookup may resolve (cinema_sql and Wikidata vocabularies); books, comics and games have no TMDb card.
+_FILM_KINDS = {"film", "short", "tv_film", "movie"}
+_TV_KINDS = {"series", "miniseries", "tv"}
+
+
+def cited_works_without_id(results: list[Any], answer: str, limit: int = MAX_TITLE_REFS) -> list[dict[str, Any]]:
+    """Works of the tools' `metadata` (relations of cinema_sql or Wikidata, filmographies...) that have a title, a film or series `kind` and NO IMDb/TMDb id,
+    and whose title the answer names as whole words. They become title references (the year of the record, when it has one, goes with them): the
+    lookup runs only for what the user is told about, never for the whole list a tool returned."""
+    said = f" {normalize_name(answer)} "
+    found: dict[tuple[str, str, int | None], dict[str, Any]] = {}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            kind, title = node.get("kind"), node.get("title")
+            if isinstance(title, str) and kind in _FILM_KINDS | _TV_KINDS and not node.get("imdb_id") and not node.get("tmdb_id"):
+                name = normalize_name(title)
+                if name and f" {name} " in said:
+                    year = node.get("year")
+                    year = int(year) if isinstance(year, (int, str)) and str(year)[:4].isdigit() and len(str(year)) >= 4 else None
+                    media = "tv" if kind in _TV_KINDS else "movie"
+                    found.setdefault((media, name, year), {"source": TITLE_SOURCE, "media_type": media, "title": title, "year": year, "quote": title, "reason": ""})
+            for key, value in node.items():
+                if key != ENRICHMENT_KEY:
+                    walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for result in results:
+        walk((result or {}).get("metadata") if isinstance(result, dict) else None)
+    return list(found.values())[:limit]
+
+
+def resolve_title_refs(tool: TmdbTool, raw_lists: list[Any], *, poster_calls: int, turn_id: str | None = None, extra: list[dict[str, Any]] | None = None) -> tuple[list[Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Turn the `source: "title"` references of the final answer (works the model cites from its own knowledge) into TMDb references.
+
+    Each distinct title is looked up once (`movie_details`/`tv_details` with `strict_identity` and `year_after_search`, like the title
+    mode above) on its own budget of `poster_calls`; it becomes a `tmdb` reference only if the title matches and a given year is within
+    ±1 (`_candidate_result`). Anything else is dropped: a card is never made from a guess. Returns `(lists, trace, rows)`: the lists
+    with every title reference replaced or removed, the trace with the poster cards (the TMDb record carries the model's title as alias, so the
+    web lists find it in the answer), and one status row per title for the `posters` step. The lists are returned untouched when they hold no title reference.
+    `extra` adds title references that are not in the lists (same lookup, same budget and cap: the model's own come first); their cards reach the lists through the
+    answer scan, never as a list of their own.
+    """
+    wanted: dict[tuple[str, str, int | None], dict[str, Any]] = {}
+    for web_list in raw_lists if isinstance(raw_lists, list) else []:
+        for item in web_list.get("items", []) if isinstance(web_list, dict) else []:
+            if isinstance(item, dict) and item.get("source") == TITLE_SOURCE and isinstance(item.get("title"), str):
+                year = item.get("year") if isinstance(item.get("year"), int) else None
+                wanted.setdefault((item.get("media_type"), normalize_name(item["title"]), year), item)
+    for item in extra or []:  # works of the tools' results the answer names, without any id (`cited_works_without_id`); they never change the lists
+        wanted.setdefault((item["media_type"], normalize_name(item["title"]), item.get("year")), item)
+    if not wanted:
+        return raw_lists, [], []
+    todo = list(wanted.items())[:MAX_TITLE_REFS]
+    rows: list[dict[str, Any]] = [{"rag_title": item["title"], "rag_year": key[2], "status": "skipped", "reason": "too_many"} for key, item in list(wanted.items())[MAX_TITLE_REFS:]]
+    resolved: dict[tuple[str, str, int | None], dict[str, Any]] = {}
+    calls: list[dict[str, str]] = []
+    try:
+        credentials = tool._credentials()
+        ctx = tool.new_context(credentials, api_language=REFERENCE_LANGUAGE, turn_id=turn_id, budget=CallBudget(poster_calls))
+        ctx.strict_identity = True
+        ctx.year_after_search = True
+        requests: list[TmdbRequest] = []
+        positions: list[int | None] = []
+        for key, item in todo:
+            try:
+                operation = TmdbOperation.tv_details if key[0] == "tv" else TmdbOperation.movie_details
+                requests.append(TmdbRequest(operation=operation, title=item["title"][:200], year=key[2]))
+                positions.append(len(requests) - 1)
+            except ValidationError:
+                positions.append(None)
+        outcomes = run_requests(ctx, requests) if requests else []
+        calls = list(ctx.recorder.calls)
+        for (key, item), position in zip(todo, positions):
+            outcome = outcomes[position] if position is not None else None
+            row = _candidate_result(Candidate(rank=0, title=item["title"], year=key[2]), outcome)
+            status = {k: row[k] for k in ("status", "reason") if k in row}
+            cards = tmdb_cards([outcome]) if outcome is not None and row["status"] == "matched" else []
+            if cards:
+                resolved[key] = {**cards[0], "aliases": _rag_title_forms(item["title"])}
+            rows.append({"rag_title": item["title"], "rag_year": key[2], **status})
+    except Exception as exc:  # no key, no network: the cards of this turn just stay as they are
+        rows.extend({"rag_title": item["title"], "rag_year": key[2], "status": "skipped", "reason": getattr(exc, "code", "error")} for key, item in todo)
+    out: list[Any] = []
+    for web_list in raw_lists:
+        items = []
+        for item in web_list.get("items", []):
+            if item.get("source") != TITLE_SOURCE:
+                items.append(item)
+                continue
+            card = resolved.get((item.get("media_type"), normalize_name(str(item.get("title"))), item.get("year") if isinstance(item.get("year"), int) else None))
+            if card:
+                items.append({"source": "tmdb", "media_type": card["media_type"], "id": card["id"], "quote": item.get("quote", ""), "reason": item.get("reason", "")})
+        out.append({**web_list, "items": items})
+    trace = build_tmdb_trace(calls, [], list(resolved.values())) if resolved else []
+    return out, trace, rows

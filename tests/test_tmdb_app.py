@@ -128,7 +128,7 @@ def test_build_app_registers_the_rag_enricher_on_the_same_tmdb_tool(monkeypatch)
     enricher = enabled.enrichers["rag_search"]
     assert isinstance(enricher, TmdbRagEnricher) and enricher.tool is enabled.tools[TMDB_TOOL_NAME]
     assert enricher.max_candidates == app_module.CONFIG["orchestrator"]["rag_enrichment"]["max_candidates"]
-    assert set(enabled.enrichers) - {"series_rag_search"} == {"rag_search"}
+    assert set(enabled.enrichers) - {"series_rag_search", "cinema_sql", "omdb_search", "wikidata_search", "tvmaze_search"} == {"rag_search"}
     assert disabled.enrichers == {}
 
 

@@ -44,6 +44,7 @@ from turn import (
     STEP_RETRIEVAL,
     STEP_SELECTION,
     STEP_TMDB_CALLS,
+    STEP_POSTERS,
     STEP_WIKIPEDIA_CALLS,
     STEP_OMDB_CALLS,
     STEP_TVMAZE_CALLS,
@@ -59,6 +60,7 @@ from ..story_view import STORY_STEP_KINDS, build_story
 from .api import serialize_tmdb_calls_step
 from .rag import serialize_rag_step
 from .omdb import serialize_omdb_calls_step
+from .posters import serialize_posters_step
 from .tvmaze import serialize_tvmaze_calls_step
 from .wikidata import serialize_wikidata_calls_step
 from .cinema import serialize_cinema_sql_calls_step
@@ -81,6 +83,7 @@ STEP_SERIALIZERS: dict[str, Serializer] = {
     STEP_CINEMA_SQL_CALLS: serialize_cinema_sql_calls_step,
     STEP_SERIES_RAG: serialize_series_rag_step,
     STEP_WIKIPEDIA_CALLS: serialize_wikipedia_calls_step,
+    STEP_POSTERS: serialize_posters_step,
 }
 
 

@@ -39,7 +39,25 @@ class YoutubeRef(BaseModel):
         return value[:MAX_REASON_CHARS] if isinstance(value, str) else value
 
 
-ItemRef = TmdbRef | YoutubeRef
+class TitleRef(BaseModel):
+    """A film or series the answer presents that is NOT in the tools' results: the code looks it up on TMDb (strict identity) or drops it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["title"]
+    media_type: Literal["movie", "tv"]
+    title: str
+    year: int | None
+    quote: str
+    reason: str
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _cut(cls, value: object) -> object:
+        return value[:MAX_REASON_CHARS] if isinstance(value, str) else value
+
+
+ItemRef = TmdbRef | YoutubeRef | TitleRef
 
 
 class ListRef(BaseModel):

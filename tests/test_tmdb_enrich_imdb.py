@@ -77,3 +77,62 @@ def test_a_series_result_gets_its_poster_through_enrich_candidates():
     assert row["status"] == "matched" and row["tmdb_ref"] == "TMDb tv/2490"
     assert [p for p in transport.paths if p.startswith("/find")] == ["/find/tt0487831"]
     assert result["trace"][-1]["data"]["items"][0]["poster_path"]
+
+
+# ---- tools without chunks (cinema_sql, OMDb, Wikidata, TVmaze): the works with an IMDb id in `metadata` ----------------------------------------
+from tool.tmdb.enrich import metadata_candidates  # noqa: E402
+
+
+def _cinema_result():
+    movies = [{"work_id": i, "imdb_id": f"tt{2000000 + i}", "title": f"Film {i}", "year": 2000 + i} for i in range(1, 4)]
+    movies.append({"work_id": 9, "title": "Senza id", "year": 1999})
+    return {"query": "q", "chunks": [], "trace": [], "metadata": {"cinema_db": {"status": "ok", "movies": movies, "queries": [{"params": ["tt2000001"]}]}}}
+
+
+def _metadata_enricher(tool, **kw):
+    return TmdbRagEnricher(tool=tool, max_candidates=15, by_imdb_only=True, from_metadata=True, **kw)
+
+
+def test_metadata_candidates_reads_works_with_an_imdb_id_anywhere_and_once():
+    found = metadata_candidates({"a": {"movies": [{"imdb_id": "tt0111161", "title": "A", "year": 1994}, {"imdb_id": "tt0111161", "title": "A again"}],
+                                       "subject": {"imdb_id": "nm0000001", "title": "A person"}, "show": {"imdb_id": "tt0903747", "name": "Breaking Bad", "premiered": "2008-01-20"}}})
+    assert [(c["imdb_id"], c["title"], c["release_year"]) for c in found] == [("tt0111161", "A", "1994"), ("tt0903747", "Breaking Bad", "2008-01-20")]
+
+
+def test_cinema_sql_results_get_poster_cards_through_the_imdb_id():
+    routes = {f"/find/tt{2000000 + i}": _found(i, f"Film {i}") for i in range(1, 4)}
+    tool, transport = make_tool(routes)
+    result = _metadata_enricher(tool).enrich(tool_result=_cinema_result())
+    rows = result["metadata"][ENRICHMENT_KEY]["candidates"]
+    assert [r["status"] for r in rows] == ["matched"] * 3 and rows[0]["tmdb_ref"] == "TMDb movie/1"
+    assert [p for p in transport.paths if p.startswith("/find")] == [f"/find/tt{2000000 + i}" for i in (1, 2, 3)]
+    assert [i["id"] for i in result["trace"][-1]["data"]["items"]] == [1, 2, 3]
+
+
+def test_without_the_flag_a_chunkless_result_is_left_alone():
+    tool, transport = make_tool({})
+    result = _cinema_result()
+    assert TmdbRagEnricher(tool=tool, max_candidates=15, by_imdb_only=True).enrich(tool_result=result) is result and transport.paths == []
+
+
+def test_the_poster_budget_is_separate_from_the_turn_budget():
+    """A turn whose TMDb budget is spent still gets its posters; the poster budget caps the lookups of one enrichment."""
+    routes = {f"/find/tt{2000000 + i}": _found(i, f"Film {i}") for i in range(1, 4)}
+    tool, transport = make_tool(routes)
+    spent = tool.new_context(tool._credentials(), api_language="en-US", turn_id="t1").budget
+    while spent.try_reserve():
+        pass
+    capped = _metadata_enricher(tool, poster_calls=2).enrich(tool_result={**_cinema_result(), "turn_id": "t1"})
+    statuses = [r["status"] for r in capped["metadata"][ENRICHMENT_KEY]["candidates"]]
+    assert statuses == ["matched", "matched", "skipped"] and len(transport.paths) == 2
+
+
+def test_an_imdb_id_that_comes_back_as_movie_and_series_gives_the_card_of_the_title_asked():
+    """Live case (The Handmaid's Tale tt5834204): TMDb /find also returned a stray movie record first; the card must be the series."""
+    both = {"movie_results": [{"id": 1820724, "title": "Making of Something", "original_title": "Making of Something", "release_date": "2017-01-01", "poster_path": "/x.jpg"}],
+            "person_results": [], "tv_results": [{"id": 69478, "name": "The Handmaid's Tale", "original_name": "The Handmaid's Tale", "first_air_date": "2017-04-26", "poster_path": "/h.jpg"}]}
+    tool, _ = make_tool({"/find/tt5834204": both})
+    result = TmdbRagEnricher(tool=tool, max_candidates=5, by_imdb_only=True).enrich(tool_result={
+        "query": "q", "chunks": [], "metadata": {}, "trace": [], "enrich_candidates": [{"title": "The Handmaid's Tale (serie televisiva)", "release_year": 2017, "imdb_id": "tt5834204"}]})
+    assert result["metadata"][ENRICHMENT_KEY]["candidates"][0]["tmdb_ref"] == "TMDb tv/69478"
+    assert [i["id"] for i in result["trace"][-1]["data"]["items"]] == [69478]

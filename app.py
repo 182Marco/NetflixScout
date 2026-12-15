@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import copy
 import os
 import time
@@ -36,12 +38,13 @@ from tool.cinema_db.experimental import PATH_ENV as ENV_EXPERIMENTAL_PATH
 from tool.cinema_db.experimental import check_file as check_experimental_file
 from tool.rag.series.config import load_series_rag_config
 from tool.rag.series.tool import SeriesRagTool
-from tool.tmdb.enrich import TmdbRagEnricher
+from tool.tmdb.enrich import TmdbRagEnricher, cited_works_without_id, resolve_title_refs
 from tool.tmdb.operations.resolve import ALTERNATIVE_TITLE_MATCH
-from tool.tmdb.tool import TmdbTool
+from tool.tmdb.tool import TMDB_TOOL_NAME, TmdbTool
 from turn import (
     STAGE_UNDERSTANDING,
     STEP_CLASSIFICATION,
+    STEP_POSTERS,
     TOOL_PARAM_TURN_LANGUAGE,
     NullObserver,
     ResultSet,
@@ -572,6 +575,10 @@ CONFIG = {
             "enabled": True,
             "mode": "imdb",
             "max_candidates": 10,  # = the maximum `k_finale`: every film the RAG returns gets its poster card
+            # The tools that return no chunks (cinema_sql, omdb, wikidata, tvmaze): the works with an IMDb id in their metadata get the same cards,
+            # on a budget of their own so that `tmdb_search` and the posters never starve each other.
+            "metadata_max_candidates": 15,  # = `IDS_FOR_FIRST` of cinema_sql
+            "poster_calls": 20,
         },
         "verbose": False,
         "conversation": {
@@ -755,6 +762,11 @@ def build_app(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         # The series search returns no chunks: its identified results (IMDb id) get the same poster cards through `enrich_candidates`.
         if series_rag_config.enabled:
             enrichers["series_rag_search"] = enrichers["rag_search"]
+        if enrichment.get("mode") == "imdb":
+            poster_enricher = TmdbRagEnricher(tool=tmdb_tool, max_candidates=int(enrichment.get("metadata_max_candidates", 15)), by_imdb_only=True,
+                                              poster_calls=int(enrichment.get("poster_calls", 20)), from_metadata=True)
+            for name in ("cinema_sql", "omdb_search", "wikidata_search", "tvmaze_search"):
+                enrichers[name] = poster_enricher
     orchestrator = LLMOrchestrator(
         config=runtime_config,
         tools=tools,
@@ -889,6 +901,7 @@ def handle_query(
         **({"prompt_parts": build_prompt_parts(preferences), "settings_policy": SettingsPolicy(preferences)} if preferences is not None else {}),
     )
     answer = decision["final_answer"]
+    decision["final_lists"] = _resolve_title_refs(app, decision, recorder, web=bool(final_output))
 
     history.extend(
         [
@@ -926,6 +939,44 @@ def handle_query(
     )
 
 
+def _poster_rows(decision: dict[str, Any]) -> list[dict[str, Any]]:
+    """The works the enrichers looked up this turn and could not match, as `posters` rows (status and reason as the enricher reported them)."""
+    rows = []
+    for call in decision.get("calls") or []:
+        enrichment = ((call.get("result") or {}).get("metadata") or {}).get("tmdb_enrichment") if isinstance(call, dict) else None
+        for row in (enrichment or {}).get("candidates") or []:
+            if isinstance(row, dict) and row.get("status") not in (None, "matched"):
+                rows.append({"title": row.get("rag_title"), "year": row.get("rag_year"), "status": row["status"], "reason": row.get("reason") or row["status"]})
+    return rows
+
+
+def _resolve_title_refs(app: dict[str, Any], decision: dict[str, Any], recorder: _TurnRecorder, *, web: bool) -> list[Any]:
+    """The works the final answer cites from the model's own knowledge (`source: "title"`) become TMDb references, or are dropped.
+
+    Runs only when the web asked for lists and the answer holds such references; the poster cards of the lookup join the turn as a
+    `tmdb_calls` step so the web lists find them. Every work that got no card (enrichment or title lookup) is told in ONE `posters` step.
+    Never raises: a failure leaves the lists without those works."""
+    lists = list(decision.get("final_lists") or [])
+    unmatched = _poster_rows(decision)
+    try:
+        enrichment = app["config"]["orchestrator"].get("rag_enrichment") or {}
+        tmdb_tool = app["orchestrator"].tools.get(TMDB_TOOL_NAME)
+        if web and tmdb_tool is not None and enrichment.get("enabled"):
+            # Related works a tool listed without any id (Wikidata and cinema_sql relations) get a title lookup only if the answer names them.
+            cited = cited_works_without_id([call.get("result") for call in decision.get("calls") or [] if isinstance(call, dict)], decision.get("final_answer") or "")
+            if lists or cited:
+                lists, trace, rows = resolve_title_refs(tmdb_tool, lists, poster_calls=int(enrichment.get("poster_calls", 20)), extra=cited)
+                for step in trace:
+                    recorder.step(TraceStep(**step))
+                unmatched += [{"title": r["rag_title"], "year": r.get("rag_year"), "status": r["status"], "reason": r.get("reason") or r["status"]} for r in rows if r["status"] != "matched"]
+    except Exception:
+        logger.exception("title references could not be resolved")
+    if unmatched and web:  # only the web shows cards; the terminal has none to miss
+        recorder.step(TraceStep(kind=STEP_POSTERS, title="Locandine", data={"items": unmatched}))
+    return lists
+
+
+logger = logging.getLogger(__name__)
 ENV_QDRANT_URL = "VECTORSTORE_QDRANT_URL"
 
 

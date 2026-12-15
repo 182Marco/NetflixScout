@@ -252,6 +252,12 @@ def test_relations_of_a_work_keep_the_direction_and_the_caveat(tool):
     assert "relations" in [n["code"] for n in m["notes"]]
 
 
+def test_related_works_carry_the_ids_the_poster_cards_are_looked_up_by(tool):
+    _, m = call(tool, operation="relations", title="Il padrino")
+    ids = [r["imdb_id"] for r in m["relations"] if r.get("imdb_id")]
+    assert ids and all(i.startswith("tt") for i in ids)
+
+
 def test_the_work_card_gathers_facts_in_few_queries(tool):
     result, m = call(tool, operation="work_card", title="Il padrino")
     assert m["writers"] == ["Francis Ford Coppola", "Mario Puzo"] and m["composers"] == ["Nino Rota"] and "Drama" in m["genres"] and m["queries"] <= 8

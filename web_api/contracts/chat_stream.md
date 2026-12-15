@@ -147,6 +147,12 @@ Un `kind` sconosciuto va mostrato in modo generico o ignorato.
 {"kind":"tmdb_calls","title":"CHIAMATE TMDB","calls":[{"label":"Chiamato","method":"GET","url":"https://api.themoviedb.org/3/movie/157336?language=it-IT&api_key=***"}],"attributions":[{"source":"JustWatch","text":"Dati sulla disponibilità in streaming: JustWatch"}]}
 ```
 
+#### Opere senza scheda (`posters`)
+Dopo la risposta, se almeno un film o una serie non ha ottenuto la scheda con locandina, arriva UN evento `step` con `kind: "posters"`
+(solo se il turno è web e c'è qualcosa da dire): `{"kind":"posters","title","intro","items":[{"title","year","reason"}]}`, dove `reason` è già
+testo nella lingua del turno (senza ID IMDb, non trovata su TMDb, limite raggiunto…). Non cambia `lists`: serve a mostrare nel processo perché
+una scheda manca. Un frontend che non lo conosce lo mostra come blocco generico. Gli item di `lists` non cambiano forma (`poster_path` può essere `null`).
+
 #### Le chiamate HTTP dei tool (`calls`)
 Gli step dei tool che fanno richieste HTTP (`tmdb_calls`, `youtube_calls`, `wikipedia_calls`, `omdb_calls`, `tvmaze_calls`, `wikidata_calls`) hanno tutti
 `calls`: una voce per **ogni** richiesta realmente inviata in quel passo, nell'ordine in cui è avvenuta, `{"method","url"}`

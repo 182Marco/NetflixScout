@@ -137,15 +137,17 @@ class TmdbTool:
         *,
         api_language: str,
         turn_id: str | None = None,
+        budget: CallBudget | None = None,
     ) -> TmdbContext:
         """Context of one run: the only reader of the call limit. Runs of the same turn
-        (same `turn_id`) draw on one budget; without an id the run gets a fresh one."""
+        (same `turn_id`) draw on one budget; without an id the run gets a fresh one. An explicit
+        `budget` (the poster lookups of the enrichers) draws on its own limit and leaves the turn's alone."""
         return TmdbContext(
             config=self.config,
             credentials=credentials,
             cache=self.cache,
             cooldown=self.cooldown,
-            budget=self._turn_budget(turn_id),
+            budget=budget or self._turn_budget(turn_id),
             transport=self.transport,
             api_language=api_language,
             today=self.today,

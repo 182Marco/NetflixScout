@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -316,6 +317,9 @@ def _parse_conflicts(payload: Any, known: Sequence[str]) -> list[dict[str, str]]
         if isinstance(item, dict) and item.get("setting") in known and item["setting"] not in {c["setting"] for c in out}:
             out.append({"setting": item["setting"], "requested": str(item.get("requested") or "")[:120]})
     return out
+
+
+logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -943,6 +947,7 @@ class LLMOrchestrator:
         try:
             return enricher.enrich(tool_result=tool_result)
         except Exception:
+            logger.exception("the poster enrichment of %s failed", tool_name)
             metadata = {**(tool_result.get("metadata") or {}), "enrichment_error": True}
             return {**tool_result, "metadata": metadata}
 

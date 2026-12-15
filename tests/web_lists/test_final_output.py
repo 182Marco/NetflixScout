@@ -36,3 +36,10 @@ def test_schema_is_strict_everywhere() -> None:
 def test_refs_ask_for_a_quote() -> None:
     defs = json_schema()["schema"]["$defs"]
     assert "quote" in defs["TmdbRef"]["properties"] and "quote" in defs["YoutubeRef"]["properties"]
+
+
+def test_a_title_reference_is_part_of_the_strict_schema_and_the_instructions() -> None:
+    from web_lists.final_output import INSTRUCTIONS, final_output
+
+    text = str(final_output()["text_format"])
+    assert "'title'" in text and "source title" in INSTRUCTIONS

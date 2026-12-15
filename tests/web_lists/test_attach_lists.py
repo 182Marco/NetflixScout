@@ -26,23 +26,31 @@ def test_resources_not_cited_in_the_answer_never_enter_the_lists() -> None:
     assert [item["id"] for item in web_list["items"]] == [1396]
 
 
-def test_resource_cited_without_a_reference_stays_out() -> None:
+def test_resource_cited_without_a_reference_still_gets_its_card() -> None:
+    """The card does not depend on the model: a work of the results that the answer presents is shown even if the model forgot it."""
     turn = make_turn([raw_list(TV_REF)])
-    (web_list,) = attach_lists({}, turn)["lists"]
-    assert [item["id"] for item in web_list["items"]] == [1396]
+    lists = attach_lists({}, turn)["lists"]
+    assert [item["id"] for item in lists[0]["items"]] == [1396]
+    assert lists[1]["list_id"] == "mentioned-in-the-answer" and lists[1]["title"] == "Citati nella risposta"
+    assert [item["id"] for item in lists[1]["items"]] == [157336]  # the video is never found by title, only the model lists videos
 
 
-def test_no_refs_blocked_turn_or_no_results_give_empty_lists() -> None:
-    assert attach_lists({}, make_turn([]))["lists"] == []
+def test_no_refs_still_gives_the_cards_the_text_justifies() -> None:
+    (web_list,) = attach_lists({}, make_turn([]))["lists"]
+    assert [item["id"] for item in web_list["items"]] == [157336, 1396] and web_list["kind"] == "mixed"
+    assert attach_lists({}, make_turn([], answer="Nessun titolo qui."))["lists"] == []
+
+
+def test_blocked_turn_or_no_results_give_empty_lists() -> None:
     assert attach_lists({}, make_turn(blocked=True))["lists"] == []
     assert attach_lists({}, make_turn(steps=[]))["lists"] == []
 
 
-def test_malformed_refs_give_empty_lists_and_keep_the_payload() -> None:
-    turn = make_turn([{"list_id": "x"}])
-    assert attach_lists({"answer": "a"}, turn) == {"answer": "a", "lists": []}
-    turn = make_turn([raw_list({**MOVIE_REF, "extra": 1})])
-    assert attach_lists({"answer": "a"}, turn)["lists"] == []
+def test_malformed_refs_do_not_cost_the_cards_of_the_text() -> None:
+    for refs in ([{"list_id": "x"}], [raw_list({**MOVIE_REF, "extra": 1})]):
+        result = attach_lists({"answer": "a"}, make_turn(refs))
+        assert result["answer"] == "a"
+        assert [i["id"] for i in result["lists"][0]["items"]] == [157336, 1396]
 
 
 def test_an_internal_error_is_contained(monkeypatch) -> None:

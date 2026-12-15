@@ -58,7 +58,7 @@ def test_the_other_tools_and_the_fallback_are_unchanged(monkeypatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     orchestrator = app_module.build_app()["orchestrator"]
 
-    assert set(orchestrator.enrichers) - {"series_rag_search"} == {"rag_search"}
+    assert set(orchestrator.enrichers) - {"series_rag_search", "cinema_sql", "omdb_search", "wikidata_search", "tvmaze_search"} == {"rag_search"}
     assert app_module.CONFIG["orchestrator"]["fallback_tool"] == "rag_search"
 
 

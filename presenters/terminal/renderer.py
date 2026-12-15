@@ -14,6 +14,7 @@ from turn import (
     STEP_RETRIEVAL,
     STEP_SELECTION,
     STEP_TMDB_CALLS,
+    STEP_POSTERS,
     STEP_WIKIPEDIA_CALLS,
     STEP_OMDB_CALLS,
     STEP_TVMAZE_CALLS,
@@ -40,6 +41,7 @@ from .blocks import (
 from .rag import render_rerank, render_retrieval, render_selection
 from .wikipedia import render_wikipedia_calls
 from .omdb import render_omdb_calls
+from .posters import render_posters
 from .tvmaze import render_tvmaze_calls
 from .wikidata import render_wikidata_calls
 from .cinema import render_cinema_sql_calls
@@ -63,6 +65,7 @@ STEP_RENDERERS: dict[str, StepRenderer] = {
     STEP_CINEMA_SQL_CALLS: render_cinema_sql_calls,
     STEP_SERIES_RAG: render_series_rag,
     STEP_WIKIPEDIA_CALLS: render_wikipedia_calls,
+    STEP_POSTERS: render_posters,
 }
 
 

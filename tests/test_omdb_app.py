@@ -65,7 +65,7 @@ def test_build_app_registers_omdb_from_the_omdb_config(monkeypatch) -> None:
 
     assert isinstance(tool, OmdbTool) and tool.config.max_calls_per_turn == 3
     assert tool.credentials is None  # `.env` is read on first use, not at build time
-    assert set(orchestrator.enrichers) - {"series_rag_search"} == {"rag_search"}  # no enricher: OMDb is never added to a turn on its own
+    assert set(orchestrator.enrichers) - {"series_rag_search", "cinema_sql", "omdb_search", "wikidata_search", "tvmaze_search"} == {"rag_search"}  # no enricher: OMDb is never added to a turn on its own
     assert app_module.CONFIG["orchestrator"]["fallback_tool"] == "rag_search"
 
 
