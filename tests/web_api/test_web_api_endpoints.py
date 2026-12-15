@@ -312,3 +312,16 @@ def test_a_blocked_turn_leaves_the_history_alone_and_the_next_cinema_turn_is_nor
     assert "step" not in names(blocked)
     assert {"status", "story", "step"} <= set(names(normal))  # cinema turns keep their whole progress
     assert [call["history"] for call in orchestrator.calls] == [[]]  # the refusal is not in the history
+
+
+def test_the_lists_of_a_turn_are_kept_for_the_next_one_and_not_in_the_history() -> None:
+    orchestrator = FakeOrchestrator("Ok.")
+    with make_client(orchestrator) as client:
+        conversation_id = _open(client)
+        _send(client, conversation_id, "primo")
+        _send(client, conversation_id, "tra questi")
+
+    assert orchestrator.calls[0]["result_sets"] == []
+    seen = orchestrator.calls[1]["result_sets"]
+    assert seen and all(rs.set_id.startswith("T1.") for rs in seen)
+    assert all("T1." not in m["content"] for m in orchestrator.calls[1]["history"])

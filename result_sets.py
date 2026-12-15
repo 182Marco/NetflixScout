@@ -1,0 +1,405 @@
+"""The lists a turn showed, as `ResultSet`s (pure functions, no I/O, no tool or channel imports).
+
+`extract_result_sets(calls)` reads the tool results of ONE turn (`{tool, arguments, result}` as the orchestrator keeps
+them) and returns one set per list the user was given: `cinema_sql` ranking and list operations, the film RAG
+(`metadata.films`), the series RAG (`metadata.series_rag.items`) and the cards of `tmdb_search` (`tmdb_calls.data.items`).
+Only what the source states is copied: a field the source does not give stays empty (a set-level filter such as
+`original_language` is kept in `filters`, not pushed into the items). `push_sets` keeps the last `MAX_SETS` sets.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any
+
+from turn import STEP_TMDB_CALLS, ResultItem, ResultSet
+
+MAX_SETS = 4
+MAX_ITEMS = 50
+# Arguments of a tool call worth remembering as "what made this list".
+_FILTER_ARGS = ("original_language", "year_from", "year_to", "type", "award", "min_awards", "role", "genre", "tag", "ml_mode", "person", "title")
+# cinema_sql data key -> kind of the items it holds (list operations only; identification results are not lists).
+_CINEMA_LISTS = {"ranking": None, "works": None, "movies": "movie", "shared_works": None}
+
+
+def _rows(raw: Any) -> list[dict[str, Any]]:
+    return [r for r in raw if isinstance(r, dict)] if isinstance(raw, list) else []
+
+
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _year(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str) and len(value) >= 4 and value[:4].isdigit():
+        return int(value[:4])
+    return None
+
+
+def _text(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _first(value: Any) -> str | None:
+    if isinstance(value, list):
+        return _text(value[0]) if value else None
+    return _text(value)
+
+
+def _filters(arguments: Any) -> dict[str, Any]:
+    args = arguments if isinstance(arguments, dict) else {}
+    return {k: args[k] for k in _FILTER_ARGS if args.get(k) not in (None, "", [])}
+
+
+def _item(n: int, row: dict[str, Any], **extra: Any) -> ResultItem | None:
+    title = _text(row.get("title"))
+    if not title:
+        return None
+    return ResultItem(n=n, title=title, original_title=_text(row.get("original_title")), year=_year(row.get("year") or row.get("release_date")), **extra)
+
+
+def _kind_of(type_: Any, default: str) -> str:
+    return "series" if type_ in ("series", "tv", "tv_series", "episode", "season") else default
+
+
+def _cinema_sets(arguments: Any, result: dict[str, Any]) -> list[tuple[str, str | None, list[ResultItem]]]:
+    body = (result.get("metadata") or {}).get("cinema_db")
+    if not isinstance(body, dict) or body.get("status") != "ok":
+        return []
+    out: list[tuple[str, str | None, list[ResultItem]]] = []
+    args = arguments if isinstance(arguments, dict) else {}
+    for key, fixed_kind in _CINEMA_LISTS.items():
+        rows = _rows(body.get(key))
+        items = [it for i, r in enumerate(rows[:MAX_ITEMS], start=1)
+                 if (it := _item(i, r, work_id=_int(r.get("work_id")), imdb_id=_text(r.get("imdb_id")), tmdb_id=_int(r.get("tmdb_id"))))]
+        if items:
+            kind = fixed_kind or _kind_of(args.get("type") or body.get("type"), "movie")
+            out.append((kind, None, items))
+    people = _rows(body.get("cast")) + _rows(body.get("collaborators"))
+    items = [ResultItem(n=i, title=name, person_id=_int(r.get("person_id")))
+             for i, r in enumerate(people[:MAX_ITEMS], start=1) if (name := _text(r.get("name") or r.get("person_name") or r.get("person")))]
+    if items:
+        out.append(("person", None, items))
+    return out
+
+
+def _film_rag_sets(result: dict[str, Any]) -> list[tuple[str, str | None, list[ResultItem]]]:
+    rows = _rows((result.get("metadata") or {}).get("films"))
+    items = [it for i, r in enumerate(rows[:MAX_ITEMS], start=1)
+             if (it := _item(i, r, imdb_id=_text(r.get("imdb_id")), director=_first(r.get("directors")), country=_first(r.get("countries"))))]
+    return [("movie", None, items)] if items else []
+
+
+def _series_rag_sets(result: dict[str, Any]) -> list[tuple[str, str | None, list[ResultItem]]]:
+    body = (result.get("metadata") or {}).get("series_rag")
+    rows = _rows(body.get("items")) if isinstance(body, dict) else []
+    items = [it for i, r in enumerate(rows[:MAX_ITEMS], start=1)
+             if (it := _item(i, r, imdb_id=_text(r.get("imdb_id")), country=_first(r.get("countries"))))]
+    return [("series", None, items)] if items else []
+
+
+def _tmdb_sets(result: dict[str, Any]) -> list[tuple[str, str | None, list[ResultItem]]]:
+    cards: list[dict[str, Any]] = []
+    for step in result.get("trace") or []:
+        if isinstance(step, dict) and step.get("kind") == STEP_TMDB_CALLS:
+            cards += _rows((step.get("data") or {}).get("items"))
+    out = []
+    for media, kind in (("movie", "movie"), ("tv", "series")):
+        rows = [c for c in cards if c.get("media_type") == media]
+        items = [it for i, r in enumerate(rows[:MAX_ITEMS], start=1)
+                 if (it := _item(i, r, tmdb_id=_int(r.get("id")), original_language=_text(r.get("original_language"))))]
+        if items:
+            out.append((kind, None, items))
+    return out
+
+
+def extract_result_sets(calls: list[dict[str, Any]], *, turn_index: int = 1) -> list[ResultSet]:
+    """The sets of one turn, in the order the tools ran; `set_id` is `T<turn>.<n>` (stable and unique in a conversation)."""
+    sets: list[ResultSet] = []
+    for call in calls:
+        tool, arguments, result = call.get("tool"), call.get("arguments"), call.get("result")
+        if not isinstance(result, dict) or (result.get("outcome") or {}).get("status") == "error":
+            continue
+        if tool == "cinema_sql":
+            found = _cinema_sets(arguments, result)
+        elif tool == "rag_search":
+            found = _film_rag_sets(result)
+        elif tool == "series_rag_search":
+            found = _series_rag_sets(result)
+        elif tool == "tmdb_search":
+            found = _tmdb_sets(result)
+        else:
+            continue
+        operation = arguments.get("operation") if isinstance(arguments, dict) else None
+        for kind, _unused, items in found:
+            sets.append(ResultSet(set_id=f"T{turn_index}.{len(sets) + 1}", kind=kind, source_tool=str(tool), operation=operation if isinstance(operation, str) else None,
+                                  filters=_filters(arguments), items=items))
+    return sets
+
+
+def push_sets(queue: list[ResultSet], new: list[ResultSet], *, limit: int = MAX_SETS) -> list[ResultSet]:
+    """The queue after a turn: a turn without lists leaves it as it was; otherwise the newest `limit` sets, oldest dropped first."""
+    return [*queue, *new][-limit:] if new else list(queue)
+
+
+def next_turn_index(queue: list[ResultSet]) -> int:
+    """The index the next turn's set ids start from: one more than the highest `T<n>.` in the queue (ids stay unique while older sets leave)."""
+    seen = [int(sid[1:].split(".")[0]) for rs in queue if (sid := rs.set_id).startswith("T") and sid[1:].split(".")[0].isdigit()]
+    return max(seen, default=0) + 1
+
+
+def sets_block(queue: list[ResultSet]) -> str:
+    """The planner's view of the queue, newest set last; empty when there is none (the prompt is then exactly as it was). Ids are for the planner and the
+    guard (a tool takes `work_id`/`imdb_id`), never for the answer."""
+    if not queue:
+        return ""
+    lines = ["Lists the user was shown in earlier turns (set id, source, filters; items numbered as shown):"]
+    for rs in queue:
+        filters = ", ".join(f"{k}={v}" for k, v in rs.filters.items())
+        lines.append(f"[{rs.set_id}] {rs.kind} from {rs.source_tool}{'/' + rs.operation if rs.operation else ''}" + (f"; {filters}" if filters else ""))
+        for it in rs.items:
+            ids = ", ".join(f"{k}={v}" for k, v in (("work_id", it.work_id), ("person_id", it.person_id), ("imdb_id", it.imdb_id), ("tmdb_id", it.tmdb_id)) if v is not None)
+            extra = ", ".join(v for v in (it.director and f"dir. {it.director}", it.country, it.original_language) if v)
+            lines.append(f"  {it.n}. {it.title}" + (f" ({it.year})" if it.year else "") + (f" [{extra}]" if extra else "") + (f" {{{ids}}}" if ids else ""))
+    return "\n".join(lines) + "\n" + SCOPE_RULE
+
+
+# ---- the planner's `scope` ---------------------------------------------------------------------------------------------------------
+STRICT_SUBSET = "strict_subset"
+SEED_EXPANSION = "seed_expansion"
+SCOPE_MODES = (STRICT_SUBSET, SEED_EXPANSION)
+# Simple criteria the code can evaluate on the metadata already in the items (a closed list: the planner never writes code or SQL).
+FILTER_FIELDS = {"year": int, "original_language": str, "country": str, "director": str}
+FILTER_OPS = ("eq", "ne", "gt", "gte", "lt", "lte")
+
+SCOPE_RULE = (
+    "Se la richiesta si riferisce a questi elenchi («tra questi», «di questi», «quelli», «il terzo», «come questi», «altri dello stesso regista»), aggiungi al JSON la chiave "
+    "scope: {\"mode\": ..., \"set_id\": ..., \"picks\": [numeri], \"filter\": {...}}. mode strict_subset: la risposta riguarda SOLO gli elementi di quell'elenco (picks = i numeri degli "
+    "elementi, solo se la richiesta ne indica alcuni): non cercare altri titoli. mode seed_expansion: gli elementi sono il PUNTO DI PARTENZA di una nuova ricerca (titoli simili, altri film "
+    "di una persona dell'elenco) e il risultato può uscire dall'elenco. filter solo con strict_subset e solo per un criterio semplice sui dati già in elenco: "
+    "{\"field\": year|original_language|country|director, \"op\": eq|ne|gt|gte|lt|lte, \"value\": ...}. set_id è uno di quelli elencati sopra, mai un altro e mai un id scritto a memoria. "
+    "Senza riferimento agli elenchi non scrivere scope."
+)
+
+
+@dataclass(frozen=True)
+class ScopeFilter:
+    field: str
+    op: str
+    value: int | str
+
+
+@dataclass(frozen=True)
+class Scope:
+    mode: str
+    set_id: str
+    picks: tuple[int, ...] = ()
+    filter: ScopeFilter | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"mode": self.mode, "set_id": self.set_id}
+        if self.picks:
+            out["picks"] = list(self.picks)
+        if self.filter:
+            out["filter"] = {"field": self.filter.field, "op": self.filter.op, "value": self.filter.value}
+        return out
+
+
+def _parse_filter(raw: Any) -> ScopeFilter | None:
+    if not isinstance(raw, dict) or raw.get("field") not in FILTER_FIELDS or raw.get("op") not in FILTER_OPS:
+        return None
+    kind, value = FILTER_FIELDS[raw["field"]], raw.get("value")
+    if kind is int:
+        value = int(value) if isinstance(value, str) and value.strip().isdigit() else value
+        ok = isinstance(value, int) and not isinstance(value, bool)
+    else:
+        value = value.strip().lower() if isinstance(value, str) else value
+        ok = isinstance(value, str) and bool(value) and raw["op"] in ("eq", "ne")
+    return ScopeFilter(raw["field"], raw["op"], value) if ok else None
+
+
+def parse_scope(payload: Any, queue: list[ResultSet]) -> tuple[Scope | None, str | None]:
+    """The planner's `scope` checked against the queue. Returns (scope, None), (None, None) when it declared none, or (None, reason) when it was rejected
+    (unknown mode or set, picks outside the set, a filter or picks on seed_expansion): a rejected scope is dropped, never repaired. A filter that does
+    not pass is dropped alone, the rest stays. Pure."""
+    raw = payload.get("scope") if isinstance(payload, dict) else None
+    if not raw:
+        return None, None
+    if not queue:
+        return None, "no_sets"
+    if not isinstance(raw, dict) or raw.get("mode") not in SCOPE_MODES:
+        return None, "unknown_mode"
+    target = next((rs for rs in queue if rs.set_id == raw.get("set_id")), None)
+    if target is None:
+        return None, "unknown_set"
+    picks_raw = raw.get("picks") or []
+    numbers = {it.n for it in target.items}
+    if not isinstance(picks_raw, list) or not all(isinstance(p, int) and not isinstance(p, bool) and p in numbers for p in picks_raw):
+        return None, "invalid_picks"
+    picks = tuple(dict.fromkeys(picks_raw))
+    flt = _parse_filter(raw.get("filter")) if raw["mode"] == STRICT_SUBSET else None
+    return Scope(raw["mode"], target.set_id, picks, flt), None
+
+
+# ---- strict_subset: what the scope allows ------------------------------------------------------------------------------------------
+# The two RAGs search the whole catalogue; under strict_subset they run only with the orchestrator's `restrict_to` (`restrict_payload`), and only on a list of
+# the kind they serve.
+RESTRICTABLE_TOOLS = {"rag_search": "movie", "series_rag_search": "series"}
+BLOCKED_BY_SCOPE = "blocked_by_scope"
+# Where each per-entity tool names the work it is about: argument keys that hold ONE title or id (lists are read separately).
+_TITLE_KEYS = {"title", "topic", "search_query"}
+_ID_KEYS = {"work_id": "work_id", "imdb_id": "imdb_id", "tmdb_id": "tmdb_id"}
+
+
+def _norm(text: str) -> str:
+    folded = unicodedata.normalize("NFKD", text.replace("ß", "ss").replace("ẞ", "ss")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", " ", folded).strip()
+
+
+def _same_title(ref: str, item: ResultItem) -> bool:
+    ref_n = _norm(ref)
+    for name in (item.title, item.original_title):
+        n = _norm(name) if name else ""
+        if len(n) >= 3 and len(ref_n) >= 3 and (ref_n == n or f" {n} " in f" {ref_n} " or f" {ref_n} " in f" {n} "):
+            return True
+    return False
+
+
+def _value(item: ResultItem, source: ResultSet, field: str) -> Any:
+    own = getattr(item, field, None)
+    if own not in (None, ""):
+        return own
+    if field == "original_language":  # the set was built WITH this filter (awards_ranking original_language=de): every item satisfies it
+        return source.filters.get("original_language")
+    return None
+
+
+def _holds(flt: ScopeFilter, value: Any) -> bool | None:
+    if value in (None, ""):
+        return None  # unknown: the data does not say
+    if isinstance(flt.value, int):
+        if not isinstance(value, int):
+            return None
+        a, b = value, flt.value
+    else:
+        a, b = _norm(str(value)), _norm(str(flt.value))
+        if flt.field == "director":
+            return (b in a) if flt.op == "eq" else (b not in a)
+    return {"eq": a == b, "ne": a != b, "gt": a > b, "gte": a >= b, "lt": a < b, "lte": a <= b}[flt.op]
+
+
+@dataclass(frozen=True)
+class ScopeItems:
+    """The items a strict_subset leaves, and why the others are out. `unknown` = the filter field is missing for them (not a match, not a miss)."""
+
+    items: tuple[ResultItem, ...]
+    kind: str
+    total: int
+    picked: int
+    unknown: int
+    filtered_out: int
+
+
+def scope_items(scope: Scope, queue: list[ResultSet]) -> ScopeItems:
+    source = next((rs for rs in queue if rs.set_id == scope.set_id), None)
+    if source is None:
+        return ScopeItems((), "", 0, 0, 0, 0)
+    chosen = [it for it in source.items if not scope.picks or it.n in scope.picks]
+    kept, unknown = [], 0
+    for it in chosen:
+        verdict = _holds(scope.filter, _value(it, source, scope.filter.field)) if scope.filter else True
+        if verdict is None:
+            unknown += 1
+        elif verdict:
+            kept.append(it)
+    return ScopeItems(tuple(kept), source.kind, len(source.items), len(chosen), unknown, len(chosen) - len(kept) - unknown)
+
+
+def _references(tool: str, arguments: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The works a per-entity step is about, one dict per work (`title`/`work_id`/`imdb_id`/`tmdb_id`); None when the step names no work (a discovery step)."""
+    def one(source: dict[str, Any]) -> dict[str, Any]:
+        ref = {k: source[k] for k in ("work_id", "imdb_id", "tmdb_id") if source.get(k) is not None}
+        title = next((source[k] for k in ("title", "topic") if isinstance(source.get(k), str) and source[k].strip()), None)
+        return {**ref, **({"title": title} if title else {})}
+    if tool == "tmdb_search":
+        refs = [one(r) for r in arguments.get("requests") or [] if isinstance(r, dict)]
+    elif tool == "omdb_search" and isinstance(arguments.get("titles"), list):
+        refs = [one(r) for r in arguments["titles"] if isinstance(r, dict)]
+    elif tool in ("cinema_sql", "omdb_search", "wikipedia_search", "tvmaze_search", "youtube_search", "wikidata_search"):
+        refs = [one(arguments)]
+    else:
+        return None
+    return refs if refs and all(refs) else None
+
+
+def check_scope_step(scope: Scope, allowed: ScopeItems, tool: str, arguments: dict[str, Any]) -> tuple[bool, str]:
+    """Whether a step may run under strict_subset: only a per-entity tool, naming works that are ALL in the allowed items (by id or title). Pure."""
+    if not allowed.items:
+        return False, "empty_set"
+    if tool in RESTRICTABLE_TOOLS:
+        return (True, "") if RESTRICTABLE_TOOLS[tool] == allowed.kind else (False, "wrong_kind")
+    refs = _references(tool, arguments if isinstance(arguments, dict) else {})
+    if refs is None:
+        return False, "no_work_named"
+    for ref in refs:
+        if not any(
+            any(ref.get(k) is not None and ref[k] == getattr(it, k) for k in _ID_KEYS) or (ref.get("title") and _same_title(ref["title"], it))
+            for it in allowed.items
+        ):
+            return False, "outside_the_set"
+    return True, ""
+
+
+def scope_block(scope: Scope, allowed: ScopeItems, source: ResultSet | None) -> str:
+    """Text for the final answer under strict_subset: the only items that may be presented, what the local filter did, and the rule on missing data. Italian
+    like the other rules of the final prompt."""
+    lines = ["Ambito della richiesta: SOLO gli elementi dell'elenco mostrato prima (nessun altro titolo può essere presentato come risultato)."]
+    if scope.filter:
+        f = scope.filter
+        lines.append(f"Filtro applicato dal sistema sui dati già in elenco: {f.field} {f.op} {f.value}. Elementi dell'elenco: {allowed.total}; scelti: {allowed.picked}; "
+                     f"corrispondenti: {len(allowed.items)}; non corrispondenti: {allowed.filtered_out}; dato assente per quel campo (non verificabile): {allowed.unknown}.")
+    if allowed.items:
+        lines.append("Elementi ammessi: " + "; ".join(f"{it.n}. {it.title}" + (f" ({it.year})" if it.year else "") for it in allowed.items))
+    else:
+        lines.append("Nessun elemento dell'elenco soddisfa la richiesta: dillo chiaramente, senza proporre elementi che non corrispondono né titoli fuori elenco.")
+    if source and source.filters:
+        lines.append("L'elenco era stato costruito con: " + ", ".join(f"{k}={v}" for k, v in source.filters.items()) + ".")
+    lines.append("Se i dati non bastano per ciò che l'utente chiede (per esempio un giudizio di qualità o di merito, che nessuna fonte qui contiene), dichiara il limite dei dati: "
+                 "non promuovere nessun elemento a «corrispondenza» e non sostituirlo con titoli fuori elenco.")
+    return "\n".join(lines)
+
+
+def restrict_payload(allowed: ScopeItems) -> dict[str, Any]:
+    """What a RAG search is confined to (`turn.TOOL_PARAM_RESTRICT_TO`): the IMDb ids and the titles with year of the allowed items. Both are sent because
+    an item may lack the id (a ranking from the cinema database carries `work_id` only) and the id alone would drop it."""
+    return {"imdb_ids": [it.imdb_id for it in allowed.items if it.imdb_id],
+            "titles": [{"title": it.title, "original_title": it.original_title, "year": it.year} for it in allowed.items]}
+
+
+# ---- seed_expansion: the list is where a new search STARTS ------------------------------------------------------------------------------
+MAX_SEEDS = 8
+
+
+def seed_items(scope: Scope, queue: list[ResultSet]) -> tuple[ResultItem, ...]:
+    """The works a seed_expansion starts from: the picked items of the set, else its first `MAX_SEEDS`. Empty when the set is gone."""
+    source = next((rs for rs in queue if rs.set_id == scope.set_id), None)
+    if source is None:
+        return ()
+    chosen = [it for it in source.items if not scope.picks or it.n in scope.picks]
+    return tuple(chosen[:MAX_SEEDS])
+
+
+def seed_payload(seeds: tuple[ResultItem, ...]) -> list[dict[str, Any]]:
+    """What a RAG search is told it starts from (`turn.TOOL_PARAM_SEEDS`): titles with year; the search cites them as references, so they also stay out of its results."""
+    return [{"title": it.title, "original_title": it.original_title, "year": it.year} for it in seeds]
+
+
+def seed_block(scope: Scope, seeds: tuple[ResultItem, ...]) -> str:
+    """Text for the final answer under seed_expansion: the starting works are not new results."""
+    if not seeds:
+        return ""
+    return ("Punto di partenza della ricerca: " + "; ".join(f"{it.n}. {it.title}" + (f" ({it.year})" if it.year else "") for it in seeds)
+            + ". Sono titoli che l'utente ha già visto nell'elenco: non riproporli come risultati nuovi (salvo richiesta esplicita), e non dire che sono «simili a sé stessi».")

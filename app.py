@@ -26,6 +26,7 @@ from tool.tvmaze.config import load_tvmaze_config
 from tool.tvmaze.tool import TvmazeTool
 from tool.wikidata.config import load_wikidata_config
 from tool.wikidata.tool import WikidataTool
+from result_sets import extract_result_sets, next_turn_index, push_sets
 from tool.cinema_db.config import load_cinema_db_config
 from tool.cinema_db.tool import FINAL_INSTRUCTIONS as CINEMA_SQL_FINAL_INSTRUCTIONS
 from tool.cinema_db.tool import CinemaSqlTool
@@ -43,6 +44,7 @@ from turn import (
     STEP_CLASSIFICATION,
     TOOL_PARAM_TURN_LANGUAGE,
     NullObserver,
+    ResultSet,
     StoryLine,
     TraceStep,
     TurnObserver,
@@ -820,12 +822,16 @@ def handle_query(
     final_output: dict[str, Any] | None = None,
     preferences: Any | None = None,
     last_blocked: tuple[str, str] | None = None,
+    result_sets: list[ResultSet] | None = None,
 ) -> TurnResult:
     """Answer one query and record every step. Never prints: output is up to presenters/.
 
     `last_blocked` (query, refusal) of the previous turn when the classifier blocked it: it is shown
     to the classifier only, so that "riprova" or "perché?" after a refusal can be read. It never
     reaches the planner's history.
+
+    `result_sets` is the queue of lists the earlier turns showed (`result_sets.py`): the planner sees it, and `TurnResult.result_sets` returns it with this
+    turn's lists added, for the channel to keep. Without any, nothing changes.
 
     `final_output` is set by the web entry point only (`web_lists.final_output()`): the final
     answer call then also returns the list references (`TurnResult.item_refs`).
@@ -839,6 +845,7 @@ def handle_query(
     """
     runtime_config = app["config"]
     history = list(history or [])
+    queue = list(result_sets or [])
     recorder = _TurnRecorder(observer or NullObserver())
 
     context_size = runtime_config["orchestrator"].get("classifier_context_messages", 0)
@@ -863,6 +870,7 @@ def handle_query(
             steps=recorder.steps,
             story=recorder.story,
             history=history,
+            result_sets=queue,
             timings={"classifier_ms": classifier_ms},
         )
 
@@ -876,6 +884,7 @@ def handle_query(
         answer_language=language,
         observer=recorder,
         # Only when given: the terminal call stays exactly as it was.
+        **({"result_sets": queue} if queue else {}),
         **({"final_output": final_output} if final_output else {}),
         **({"prompt_parts": build_prompt_parts(preferences), "settings_policy": SettingsPolicy(preferences)} if preferences is not None else {}),
     )
@@ -911,6 +920,7 @@ def handle_query(
         history_compacted=compacted,
         item_refs=list(decision.get("final_lists") or []),
         settings_conflicts=list(decision.get("settings_conflicts") or []),
+        result_sets=push_sets(queue, extract_result_sets(list(decision.get("calls") or []), turn_index=next_turn_index(queue))),
         timings={"classifier_ms": classifier_ms, **(decision.get("timings") or {}), "compaction_ms": int((time.monotonic() - compact_started) * 1000) if compacted else 0,
                  "turn_ms": int((time.monotonic() - turn_started) * 1000)},
     )
@@ -1045,6 +1055,7 @@ def run_terminal_chat() -> None:
 
     history: list[dict[str, str]] = []
     last_blocked: tuple[str, str] | None = None
+    result_sets: list[ResultSet] = []
     openai_client = OpenAI()
     terminal.print_header()
 
@@ -1057,10 +1068,11 @@ def run_terminal_chat() -> None:
             break
 
         turn = handle_query(
-            app, query, history, openai_client, observer=terminal.TerminalObserver(), last_blocked=last_blocked,
+            app, query, history, openai_client, observer=terminal.TerminalObserver(), last_blocked=last_blocked, result_sets=result_sets,
         )
         present(turn, OutputChannel.terminal, streamed=True)
         history = turn.history
+        result_sets = turn.result_sets
         last_blocked = (turn.query, turn.answer.strip()) if turn.blocked else None
 
 

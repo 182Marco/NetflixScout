@@ -12,6 +12,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from turn import ResultSet
+
 History = list[dict[str, str]]
 # One finished exchange for the archive: (created_at, user text, final answer text).
 Exchange = tuple[str, str, str]
@@ -37,6 +39,8 @@ class Conversation:
     transcript: list[dict[str, Any]] = field(default_factory=list)
     # The last turn the classifier blocked (query, refusal), shown to the classifier only; never in history.
     last_blocked: tuple[str, str] | None = None
+    # The lists shown so far (newest last, at most 4; see `result_sets.py`), for "among these". Not part of the history text; replaced only with a committed turn.
+    result_sets: list[ResultSet] = field(default_factory=list)
     # Stop: set by `POST /conversations/{id}/cancel`, read by the turn worker thread (`streaming/runner.py`).
     cancel: threading.Event = field(default_factory=threading.Event)
     # The task of the running turn, so that a cancel can wait for its commit.
@@ -102,6 +106,7 @@ def finish_turn(
     exchange: Exchange | None = None,
     blocked: tuple[str, str] | None = None,
     interrupted: bool = False,
+    result_sets: list[ResultSet] | None = None,
 ) -> bool:
     """The one place that ends a turn: commit `history` (None: leave it as it was) and free the
     conversation. `exchange` (the raw user text and the final answer) is appended to the transcript
@@ -112,6 +117,8 @@ def finish_turn(
     if history is not None:
         conv.history = history
         conv.last_blocked = blocked
+        if result_sets is not None:
+            conv.result_sets = list(result_sets)
         conv.turns_completed += 1
         if exchange is not None:
             created_at, query, answer = exchange

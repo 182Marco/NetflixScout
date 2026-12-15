@@ -133,7 +133,7 @@ async def _run_turn(
         observer = WebObserver(thread_emitter(asyncio.get_running_loop(), sub, streamed, conv.cancel))
         turn = await asyncio.to_thread(
             handle_query, bot_app, content, conv.history, client, observer, final_output(), resolution.preferences,
-            last_blocked=conv.last_blocked,
+            last_blocked=conv.last_blocked, result_sets=list(conv.result_sets),
         )
     except NotSaved:
         failure = (EVENT_ERROR, ErrorEvent(code=ERROR_NOT_SAVED, message="The message could not be saved.").model_dump())
@@ -158,7 +158,8 @@ async def _run_turn(
             exchange = (now, content, partial)
             history = [*conv.history, {"role": "user", "content": content}, {"role": "assistant", "content": partial}] if partial else list(conv.history)
         dropped = conv.user_saved and exchange is None  # the stored question has no answer: take it back
-        committed = finish_turn(conv, history, time.monotonic(), exchange, blocked, interrupted=cancelled)
+        committed = finish_turn(conv, history, time.monotonic(), exchange, blocked, interrupted=cancelled,
+                                result_sets=turn.result_sets if turn and not cancelled else None)
         persisted = True
         if archive is not None and (dropped or (committed and exchange is not None)):
             persisted = archive_turn(archive, conv, now)  # a failed rollback is logged; the next write repairs it

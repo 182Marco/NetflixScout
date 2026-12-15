@@ -39,6 +39,8 @@ TEXT = {
         "empty": "{tool}: nessun risultato",
         "failed": "{tool}: {reason}",
         "not_searched": "Non ho cercato: {parts}",
+        "scope_strict": "Resto tra i {n} titoli dell'elenco precedente che corrispondono alla tua richiesta.",
+        "scope_seed": "Parto dai {n} titoli dell'elenco precedente per cercarne di nuovi.",
         "seconds": "{n} s",
         "under_second": "meno di 1 s",
     },
@@ -52,6 +54,8 @@ TEXT = {
         "empty": "{tool}: no results",
         "failed": "{tool}: {reason}",
         "not_searched": "Not searched: {parts}",
+        "scope_strict": "I stay within the {n} titles of the earlier list that match your request.",
+        "scope_seed": "I start from the {n} titles of the earlier list to look for new ones.",
         "seconds": "{n} s",
         "under_second": "under 1 s",
     },
@@ -65,6 +69,8 @@ TEXT = {
         "empty": "{tool}: keine Ergebnisse",
         "failed": "{tool}: {reason}",
         "not_searched": "Nicht gesucht: {parts}",
+        "scope_strict": "Ich bleibe bei den {n} Titeln der früheren Liste, die zu deiner Anfrage passen.",
+        "scope_seed": "Ich gehe von den {n} Titeln der früheren Liste aus, um neue zu suchen.",
         "seconds": "{n} s",
         "under_second": "unter 1 s",
     },
@@ -191,6 +197,7 @@ FALLBACKS = {
         "next_step_failed": "Non ho potuto pianificare il passo successivo: rispondo con quello che ho.",
         "blocked_by_setting": "Un passo richiesto è vietato dalle tue impostazioni: non l'ho eseguito.",
         "partly_blocked_by_setting": "Una parte della ricerca è vietata dalle tue impostazioni: non l'ho eseguita.",
+        "blocked_by_scope": "Quel passo cercava fuori dall'elenco che mi hai indicato: non l'ho eseguito, resto sugli elementi dell'elenco.",
         "max_tool_calls": "Ho raggiunto il limite di passaggi per questa domanda.",
         "max_iterations": "Ho raggiunto il limite di pianificazioni per questa domanda.",
         "max_execution_time": "Ho raggiunto il tempo massimo per questa domanda.",
@@ -204,6 +211,7 @@ FALLBACKS = {
         "next_step_failed": "I could not plan the next step: I am answering with what I have.",
         "blocked_by_setting": "A requested step is forbidden by your settings: I did not run it.",
         "partly_blocked_by_setting": "Part of the search is forbidden by your settings: I did not run it.",
+        "blocked_by_scope": "That step looked outside the list you pointed to: I did not run it and stay on the items of the list.",
         "max_tool_calls": "I reached the step limit for this question.",
         "max_iterations": "I reached the planning limit for this question.",
         "max_execution_time": "I reached the time limit for this question.",
@@ -217,6 +225,7 @@ FALLBACKS = {
         "next_step_failed": "Ich konnte den nächsten Schritt nicht planen: ich antworte mit dem, was ich habe.",
         "blocked_by_setting": "Ein angeforderter Schritt ist durch deine Einstellungen verboten: Ich habe ihn nicht ausgeführt.",
         "partly_blocked_by_setting": "Ein Teil der Suche ist durch deine Einstellungen verboten: Ich habe ihn nicht ausgeführt.",
+        "blocked_by_scope": "Dieser Schritt suchte außerhalb der genannten Liste: Ich habe ihn nicht ausgeführt und bleibe bei den Einträgen der Liste.",
         "max_tool_calls": "Ich habe das Schrittlimit für diese Frage erreicht.",
         "max_iterations": "Ich habe das Planungslimit für diese Frage erreicht.",
         "max_execution_time": "Ich habe das Zeitlimit für diese Frage erreicht.",
@@ -301,7 +310,9 @@ class StoryBuilder:
     def _planning(self, step: TraceStep) -> list[StoryLine]:
         text = _table(TEXT, self.language)
         fallbacks = _table(FALLBACKS, self.language)
-        lines = [
+        scope = step.data.get("scope")
+        lines = [StoryLine(level="info", text=text["scope_seed" if scope.get("mode") == "seed_expansion" else "scope_strict"].format(n=scope.get("n", 0)))] if isinstance(scope, dict) else []
+        lines += [
             StoryLine(level="warn", text=fallbacks[code])
             for code in dict.fromkeys(step.data.get("fallbacks") or [])
             if code in fallbacks

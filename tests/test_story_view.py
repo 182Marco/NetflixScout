@@ -100,3 +100,14 @@ def test_story_view_imports_only_turn() -> None:
     tree = ast.parse((ROOT / "presenters" / "story_view.py").read_text(encoding="utf-8"))
     modules = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
     assert modules == {"__future__", "turn"}
+
+
+def test_a_scoped_turn_tells_where_it_looks_in_every_language():
+    from presenters.story_view import build_story
+    from turn import STEP_PLANNING, TraceStep
+    step = lambda mode, n: TraceStep(kind=STEP_PLANNING, title="p", data={"scope": {"mode": mode, "n": n}, "fallbacks": ["blocked_by_scope"]})
+    strict = build_story([step("strict_subset", 3)], "it")
+    assert strict[0].text == "Resto tra i 3 titoli dell'elenco precedente che corrispondono alla tua richiesta." and strict[0].level == "info" and strict[1].level == "warn"
+    assert build_story([step("seed_expansion", 2)], "en")[0].text.startswith("I start from the 2 titles")
+    assert build_story([step("strict_subset", 0)], "de")[0].text.startswith("Ich bleibe bei den 0 Titeln")
+    assert build_story([TraceStep(kind=STEP_PLANNING, title="p", data={"fallbacks": []})], "it") == []

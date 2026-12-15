@@ -9,6 +9,7 @@ from typing import Any, Callable, Iterable, Mapping, Protocol, Sequence, runtime
 from openai import OpenAI
 
 from answer_stream import AnswerFieldStream
+from result_sets import BLOCKED_BY_SCOPE, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
 
 from turn import (
     OUTCOME_EMPTY,
@@ -19,8 +20,11 @@ from turn import (
     STEP_QUERY_REWRITE,
     STEP_TOOL_OUTCOME,
     STEP_TOOL_SELECTION,
+    TOOL_PARAM_RESTRICT_TO,
+    TOOL_PARAM_SEEDS,
     TOOL_PARAM_TURN_ID,
     NullObserver,
+    ResultSet,
     TraceStep,
     TurnObserver,
     label_language,
@@ -117,6 +121,9 @@ class _Plan:
     fallback: str | None = None
     # Requests that contradict a user setting, as the planner declared them: [{"setting": ..., "requested": ...}].
     conflicts: list[dict[str, str]] = field(default_factory=list)
+    # The scope declared against the lists shown earlier (None: none, or rejected: then `scope_rejected` says why). See `result_sets.py`.
+    scope: Scope | None = None
+    scope_rejected: str | None = None
 
 
 # Codes of `decision["planning"]["fallbacks"]`: moments the turn went on with less than planned.
@@ -131,6 +138,7 @@ STOP_MAX_EXECUTION_TIME = "max_execution_time"
 STOP_TOKEN_BUDGET = "token_budget"
 LIMIT_STOPS = (FALLBACK_MAX_CALLS, STOP_MAX_ITERATIONS, STOP_MAX_EXECUTION_TIME, STOP_TOKEN_BUDGET)
 FALLBACK_ANSWER = "answer_failed"
+FALLBACK_BLOCKED_BY_SCOPE = BLOCKED_BY_SCOPE
 FALLBACK_BLOCKED_BY_SETTING = "blocked_by_setting"
 FALLBACK_PARTLY_BLOCKED_BY_SETTING = "partly_blocked_by_setting"
 MAX_BLOCKED_STEPS = 2
@@ -440,12 +448,17 @@ class LLMOrchestrator:
         conversation_history: list[dict[str, str]] | None = None,
         tool_results: list[dict[str, Any]] | None = None,
         unexecuted: list[str] | None = None,
+        scope_text: str = "",
     ) -> list[dict[str, str]]:
         """Prompt of the final answer. `tool_results` (a turn with several tools, in
         execution order) takes the place of `tool_result`; each result keeps its `tool_name`."""
         results = tool_results or [tool_result or {}]
         summary_lines = [f"Domanda utente: {query}"]
-        if len(results) == 1:
+        if scope_text:
+            summary_lines.append(scope_text)
+        if not any(results):  # an answer from the lists alone: no tool ran
+            pass
+        elif len(results) == 1:
             summary_lines.append(f"Tool usato: {results[0].get('tool_name') or 'unknown'}")
             summary_lines.extend(self._result_lines(results[0]))
         else:
@@ -533,6 +546,7 @@ class LLMOrchestrator:
         answer_language: str | None = None,
         answer_prefix: str = "",
         usage_out: dict[str, int] | None = None,
+        scope_text: str = "",
     ) -> str:
         """The answer text, written by ONE streamed call; a failure is appended to `failures`.
 
@@ -582,6 +596,7 @@ class LLMOrchestrator:
                     tool_results=tool_results,
                     conversation_history=conversation_history,
                     unexecuted=unexecuted,
+                    scope_text=scope_text,
                 ),
                 stream=True,
                 **extra,
@@ -721,6 +736,7 @@ class LLMOrchestrator:
         planner_preferences: str = "",
         answer_language: str | None = None,
         policy: SettingsPolicy | None = None,
+        result_sets: list[ResultSet] | None = None,
     ) -> _Plan:
         """First planner decision of the turn (see `_plan_turn`), plus `more_steps`."""
         allowed = self._allowed_tool_names()
@@ -797,7 +813,8 @@ class LLMOrchestrator:
             parts = _parse_parts(payload, allowed)
             # A part for another tool means another step, whatever `more_steps` says.
             more_steps = payload.get("more_steps") is True or any(p["tool"] != tool_name for p in parts)
-            return _Plan(tool_name, arguments, standalone_query, more_steps, parts, conflicts=conflicts)
+            scope, rejected = parse_scope(payload, result_sets or [])
+            return _Plan(tool_name, arguments, standalone_query, more_steps, parts, conflicts=conflicts, scope=scope, scope_rejected=rejected)
         return _Plan(
             self._fallback_tool_name(allowed),
             {},
@@ -1010,6 +1027,7 @@ class LLMOrchestrator:
         prompt_parts: Mapping[str, str] | None = None,
         answer_language: str | None = None,
         settings_policy: SettingsPolicy | None = None,
+        result_sets: list[ResultSet] | None = None,
     ) -> dict[str, Any]:
         """Run the tools the request needs, one after the other, then answer.
 
@@ -1042,8 +1060,13 @@ class LLMOrchestrator:
         `settings_policy` (web only, built from the user's settings) makes the settings PREVAIL over the request: a step the settings forbid
         never runs (deterministic guard, `check_step`), and when the request contradicts a setting the answer opens with the fixed conflict
         sentence, then serves the compatible part. Without it nothing changes.
+
+        `result_sets` (the lists shown in earlier turns, see `result_sets.py`) are described to the planner after the other planner text, so that "among these"
+        points at data. Without any, nothing changes.
         """
         planner_preferences = str((prompt_parts or {}).get("planner") or "")
+        if result_sets:  # the lists shown earlier; without any, every planner prompt is exactly as it was
+            planner_preferences = (planner_preferences + "\n" if planner_preferences else "") + sets_block(result_sets)
         answer_preferences = str((prompt_parts or {}).get("answer") or "")
         observer = observer or NullObserver()
         limits = _Limits(self.orchestrator_config)
@@ -1056,7 +1079,18 @@ class LLMOrchestrator:
             planner_preferences=planner_preferences,
             answer_language=answer_language,
             policy=settings_policy,
+            result_sets=result_sets,
         )
+        scope, scope_rejected = plan.scope, plan.scope_rejected
+        # strict_subset: the items the request may be about (picks, then the local filter on the metadata already in the list); nothing else is searched.
+        allowed: ScopeItems | None = scope_items(scope, result_sets or []) if scope and scope.mode == STRICT_SUBSET else None
+        scope_source = next((rs for rs in result_sets or [] if scope and rs.set_id == scope.set_id), None)
+        scope_text = scope_block(scope, allowed, scope_source) if scope and allowed is not None else ""
+        # seed_expansion: the works the new search starts from (a list of the kind the tool serves; others are not seeds for it).
+        seeds = seed_items(scope, result_sets or []) if scope and scope.mode == SEED_EXPANSION else ()
+        seed_kind = scope_source.kind if scope_source and seeds else ""
+        if seeds:
+            scope_text = seed_block(scope, seeds)
         conflicts: list[dict[str, str]] = list(plan.conflicts)
         standalone_query = plan.standalone_query
         self._emit(
@@ -1102,6 +1136,28 @@ class LLMOrchestrator:
                 stop_reason = "repeated_step"
                 break
             seen.add(key)
+            if allowed is not None:
+                ok, why = check_scope_step(scope, allowed, current.tool, current.arguments)
+                if not ok:
+                    # Under strict_subset a discovery step (or one about a work outside the list) never runs. With a local filter the list itself already answers;
+                    # without one the planner gets one or two more tries at a per-entity step, then the turn answers from the list.
+                    fallbacks.append(FALLBACK_BLOCKED_BY_SCOPE)
+                    blocked_steps += 1
+                    note = (f"\nIl passo {current.tool} è fuori ambito ({why}): la richiesta riguarda SOLO gli elementi dell'elenco {scope.set_id}"
+                            + (f" (quelli ammessi: {', '.join(it.title for it in allowed.items)})" if allowed.items else "")
+                            + "; scegli un passo su uno di questi elementi per titolo o id, oppure concludi.")
+                    if scope.filter or not allowed.items or blocked_steps > MAX_BLOCKED_STEPS:
+                        current, stop_reason = None, BLOCKED_BY_SCOPE
+                    elif calls:
+                        current, stop_reason, planner_output = self._plan_next(
+                            query=query, standalone_query=standalone_query, conversation_history=conversation_history, calls=calls,
+                            parts=parts, limits=limits, planner_preferences=planner_preferences + note)
+                    else:
+                        again = self._plan_first(query=query, conversation_history=conversation_history, limits=limits,
+                                                 planner_preferences=planner_preferences + note, answer_language=answer_language,
+                                                 policy=settings_policy, result_sets=result_sets)
+                        current, stop_reason = (None, BLOCKED_BY_SCOPE) if again.tool in (CONFLICT_ONLY, CLARIFICATION) else (again, "")
+                    continue
             if settings_policy is not None:
                 verdict = settings_policy.check_step(current.tool, current.arguments)
                 if verdict.arguments is None:
@@ -1121,7 +1177,7 @@ class LLMOrchestrator:
                     else:
                         again = self._plan_first(query=query, conversation_history=conversation_history, limits=limits,
                                                  planner_preferences=planner_preferences + note, answer_language=answer_language,
-                                                 policy=settings_policy)
+                                                 policy=settings_policy, result_sets=result_sets)
                         conflicts.extend(c for c in again.conflicts if c["setting"] not in {x["setting"] for x in conflicts})
                         current, stop_reason = (None, "blocked_by_setting") if again.tool in (CONFLICT_ONLY, CLARIFICATION) else (again, "")
                     if current is None and not calls:
@@ -1145,7 +1201,10 @@ class LLMOrchestrator:
             started = time.monotonic()
             tool_result = self.tools[current.tool].run(
                 query=standalone_query,
-                params={**(tool_overrides or {}), TOOL_PARAM_TURN_ID: turn_id, **current.arguments},
+                params={**(tool_overrides or {}), TOOL_PARAM_TURN_ID: turn_id, **{k: v for k, v in current.arguments.items() if k not in (TOOL_PARAM_RESTRICT_TO, TOOL_PARAM_SEEDS)},
+                        # only the code confines a search to a list: a value written by the planner is dropped
+                        **({TOOL_PARAM_RESTRICT_TO: restrict_payload(allowed)} if allowed is not None and current.tool in RESTRICTABLE_TOOLS else {}),
+                        **({TOOL_PARAM_SEEDS: seed_payload(seeds)} if seeds and RESTRICTABLE_TOOLS.get(current.tool) == seed_kind else {})},
                 conversation_history=conversation_history,
             )
             tool_result = self._enrich(current.tool, {**tool_result, "turn_id": turn_id})
@@ -1195,13 +1254,14 @@ class LLMOrchestrator:
         results = [{"tool_name": call.tool, **call.result} for call in calls]
         # Before the answer, so the lines about what was not searched come before the text. Only
         # the failure of the answer itself is known later (second, minimal step below).
-        if len(calls) > 1 or pending or fallbacks:
+        scope_info = {"scope": {"mode": scope.mode, "n": len(allowed.items) if allowed is not None else len(seeds)}} if scope and (allowed is not None or seeds) else {}
+        if len(calls) > 1 or pending or fallbacks or scope_info:
             self._emit(
                 observer,
                 TraceStep(
                     kind=STEP_PLANNING,
                     title="Pianificazione",
-                    data=self._planning(parts, calls, pending, stop_reason, fallbacks, planner_output),
+                    data={**self._planning(parts, calls, pending, stop_reason, fallbacks, planner_output), **scope_info},
                 ),
             )
         self._emit_status(observer, STAGE_ANSWERING)
@@ -1222,6 +1282,7 @@ class LLMOrchestrator:
             tool_results=results if len(results) > 1 else None,
             conversation_history=conversation_history,
             unexecuted=unexecuted,
+            scope_text=scope_text,
             failures=answer_failures,
             final_output=final_output,
             lists_out=final_lists,
@@ -1258,13 +1319,15 @@ class LLMOrchestrator:
 
         return {
             "timings": timings,
-            "tool": calls[0].tool,
+            "tool": calls[0].tool if calls else None,
             "tools": [call.tool for call in calls],
             "calls": [{"tool": c.tool, "arguments": c.arguments, "result": c.result} for c in calls],
             "standalone_query": standalone_query,
-            "result": calls[0].result,
+            "result": calls[0].result if calls else {"query": standalone_query, "chunks": [], "metadata": {}, "trace": []},
             "planning": planning,
             "final_answer": final_answer,
             "final_lists": final_lists,
             "settings_conflicts": conflicts,
+            **({"scope": scope.as_dict()} if scope else {}),
+            **({"scope_rejected": scope_rejected} if scope_rejected else {}),
         }
