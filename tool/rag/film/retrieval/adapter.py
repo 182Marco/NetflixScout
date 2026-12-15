@@ -6,7 +6,9 @@ from typing import Any
 
 from ..results import QuerySignals, RagChunk, RagResult, ReferenceTitle
 from . import parser as parser_module
+from ...shared.text import norm
 from .index import Film, FilmIndex
+from .models import TitleRef
 from .search import Settings, search
 from .service import make_embed, make_parse, make_reorder
 
@@ -63,7 +65,8 @@ def query_signals(s) -> QuerySignals:
                                    ("actors", list(s.actors)), ("rare_terms", list(s.rare_terms))) if v not in (None, [])})
 
 
-def run_film_index(*, config: dict, query: str, query_hint: str | None = None) -> RagResult:
+def run_film_index(*, config: dict, query: str, query_hint: str | None = None, restrict: dict | None = None,
+                   seeds: list[dict] | None = None) -> RagResult:
     fi = config.get("film_index") or {}
     index = index_for(config)
     if index.count() == 0:
@@ -76,10 +79,23 @@ def run_film_index(*, config: dict, query: str, query_hint: str | None = None) -
     except Exception as exc:  # noqa: BLE001  (the plain request is searched, with no exclusions, and the answer is told)
         signals = parser_module.fallback(query)
         notes["parser_failed"] = type(exc).__name__
+    if seeds:  # the works the request starts from: references of closeness (so also left out of the results), as if the user had cited them
+        have = {norm(t.title_original or t.title_it) for t in signals.like_titles}
+        for s in seeds:
+            name = s.get("original_title") or s.get("title")
+            if name and norm(name) not in have:
+                blurb = f"{s.get('title') or name}" + (f" ({s['year']})" if s.get("year") else "")
+                signals.like_titles.append(TitleRef(title_it=s.get("title") or name, title_original=name, year=s.get("year"), summary_it=blurb, summary_en=blurb))
+                have.add(norm(name))
+        notes["seeded_from_set"] = len(seeds)
     embed = make_embed(config["embedding"]["model"], config["embedding"].get("dimensions"))
     rr = fi.get("rerank") or {}
     reorder = make_reorder(rr) if rr.get("enabled", True) else None
-    out = search(index, embed, signals, query, k=k, settings=settings_from(config), reorder=reorder)
+    out = search(index, embed, signals, query, k=k, settings=settings_from(config), reorder=reorder, restrict=restrict or None)
+    if restrict:
+        notes["restricted_to_set"] = len(restrict.get("imdb_ids") or []) or len(restrict.get("titles") or [])
+        if not out.films:
+            notes["no_match_in_the_restriction"] = True
     if out.engine == "penalty_after_error":
         notes["reorder_failed"] = True
     if out.context.dropped_genre_terms:

@@ -7,7 +7,7 @@ from typing import Callable
 import numpy as np
 from qdrant_client import models
 
-from .index import Item, SeriesIndex, _eq
+from .index import Item, SeriesIndex, _eq, in_restriction
 from .signals import SeriesSignals, fallback
 from .text import base_title_norm, norm, unit, verified_rare_terms
 
@@ -50,7 +50,23 @@ Reorder = Callable[[str, SeriesSignals, list[Item]], list[int]]
 
 
 def search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, settings: Settings = Settings(), reorder: Reorder | None = None,
-           request: str = "") -> Output:
+           request: str = "", restrict: dict | None = None) -> Output:
+    """`restrict` (set by the orchestrator under a strict_subset scope) confines the search to the listed works: Qdrant filters the dense search, and every
+    other path (exact title, listings) is checked afterwards, so nothing outside the list can come out."""
+    out = _search(index, embed, sg, k=k, settings=settings, reorder=reorder, request=request, restrict=restrict)
+    if not restrict:
+        return out
+    keep = lambda items: [it for it in items if in_restriction(it, restrict)]
+    out.items, out.pool = keep(out.items), keep(out.pool)
+    out.wide, out.reranked = [(it, s) for it, s in out.wide if in_restriction(it, restrict)], keep(out.reranked)
+    out.notes["restricted_to_set"] = len(restrict.get("imdb_ids") or []) or len(restrict.get("titles") or [])
+    if not out.items:
+        out.notes["no_match_in_the_restriction"] = True
+    return out
+
+
+def _search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, settings: Settings, reorder: Reorder | None, request: str,
+            restrict: dict | None) -> Output:
     notes: dict = {}
     if sg.rare_terms and request:
         kept_terms, dropped_terms = verified_rare_terms(sg.rare_terms, request)
@@ -100,7 +116,7 @@ def search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, setti
                     pos.append(got[0].vector)
                     notes.setdefault("references_resolved", []).append(hit[0].title)
         P = unit(np.mean(pos, axis=0))
-    raw = index.query(P, limit=settings.pool, flt=index.positive_filter(sg, series_ids=series_ids))
+    raw = index.query(P, limit=settings.pool, flt=index.positive_filter(sg, series_ids=series_ids, restrict=restrict))
     for it in raw:
         it.score = float(it.vector @ P)
     cited = {norm(t) for t in [*sg.avoid_titles, *sg.like_titles] if norm(t)}

@@ -138,3 +138,32 @@ def test_an_empty_collection_is_an_explicit_error(monkeypatch):
     monkeypatch.setattr(adapter, "index_for", lambda config: FakeIndex([]))
     with pytest.raises(RuntimeError, match="empty or missing"):
         adapter.run_film_index(config={"retrieval": {"k_finale": 1}, "embedding": {"model": "m"}}, query="q")
+
+
+def test_a_restriction_confines_the_search_and_a_homonym_of_another_year_is_not_the_film():
+    from tool.rag.film.retrieval.index import in_restriction, restriction_filter
+    restrict = {"imdb_ids": ["tt1"], "titles": [{"title": "Canaris", "original_title": "Canaris", "year": 1954}, {"title": "Senza id", "original_title": None, "year": None}]}
+    assert in_restriction(film("a", "Altro", 0.0, imdb="tt1"), restrict)
+    assert in_restriction(film("b", "Canaris", 0.0, year=1955), restrict) and not in_restriction(film("c", "Canaris", 0.0, year=1990), restrict)
+    assert in_restriction(film("d", "Senza id", 0.0, year=1800), restrict) and not in_restriction(film("e", "Fuori", 0.0), restrict)
+    keys = {c.key for c in restriction_filter(restrict).should}
+    assert keys == {"imdb_id", "title_norm", "original_title_norm"}
+    assert restriction_filter({}).must[0].match.value == "__none__"  # nothing listed: nothing may match, never the whole catalogue
+
+    idx = FakeIndex([film("a", "Canaris", 0.0, year=1954), film("b", "Canaris", 0.05, year=1990), film("c", "Fuori", 0.1)])
+    idx.positive_filter = lambda sg, restrict=None: ("RESTRICT", restrict)
+    out = search(idx, embed, sig(), "q", k=5, settings=Settings(), restrict={"imdb_ids": [], "titles": [{"title": "Canaris", "original_title": None, "year": 1954}]})
+    assert titles(out) == ["Canaris"] and out.films[0].year == 1954 and idx.last_filter[0] == "RESTRICT"
+
+
+def test_seeds_become_references_of_closeness_and_leave_the_results(monkeypatch):
+    idx = FakeIndex([film("a", "Canaris", 0.0, year=1954), film("b", "Altro film", 0.05), film("c", "Un terzo", 0.1)])
+    monkeypatch.setattr(adapter, "index_for", lambda config: idx)
+    monkeypatch.setattr(adapter, "make_parse", lambda *a, **k: (lambda q: sig()))
+    monkeypatch.setattr(adapter, "make_embed", lambda *a, **k: embed)
+    cfg = {"retrieval": {"k_finale": 5}, "embedding": {"model": "m"}, "film_index": {"rerank": {"enabled": False}}, "vectorstore": {"collection": "x"}}
+    r = adapter.run_film_index(config=cfg, query="film come questi", seeds=[{"title": "Canaris", "original_title": "Canaris", "year": 1954}])
+    assert [c.title for c in r.chunks] == ["Altro film", "Un terzo"]  # the seed is cited, so it is not recommended back
+    assert r.notes["seeded_from_set"] == 1 and r.references["references"][0]["status"] == "resolved"
+    plain = adapter.run_film_index(config=cfg, query="film come questi")
+    assert "Canaris" in [c.title for c in plain.chunks] and "seeded_from_set" not in plain.notes

@@ -366,3 +366,23 @@ def test_the_series_view_always_has_the_three_stages() -> None:
             "timings_ms": {"total": 5}}                                   # no `phases`: exact-title lookups and old steps still show three stages
     view = series_view(TraceStep(kind=STEP_SERIES_RAG, title="t", data=data), "it")
     assert [p.key for p in view.phases] == ["wide", "rerank", "selection"] and view.phases[2].total == 1
+
+
+def test_a_restriction_confines_dense_search_and_exact_title_lookups(index) -> None:
+    tool = make_tool(index)
+    only_alfa = {"imdb_ids": [], "titles": [{"title": "Alfa", "original_title": None, "year": None}]}
+    got = tool.run(query="una serie", params={"query": "una serie", "turn_id": "t1", "restrict_to": only_alfa})
+    meta = got["metadata"]["series_rag"]
+    assert [i["title"] for i in meta["items"]] == ["Alfa"] and got["trace"][0]["data"]["notes"]["restricted_to_set"] == 1
+    named = make_tool(index, R.SeriesSignals(positive_it="x", positive_en="x", series_title="Gamma"))  # exact title path: checked after the lookup
+    out = named.run(query="Gamma", params={"query": "Gamma", "turn_id": "t2", "restrict_to": only_alfa})
+    assert out["outcome"]["status"] == "empty" and out["trace"][0]["data"]["notes"]["no_match_in_the_restriction"] is True
+    free = tool.run(query="una serie", params={"query": "una serie", "turn_id": "t3"})
+    assert free["metadata"]["series_rag"]["count"] == 2  # without a restriction nothing changes
+
+
+def test_seeds_are_cited_as_references_and_do_not_come_back(index) -> None:
+    tool = make_tool(index)
+    got = tool.run(query="serie come queste", params={"query": "serie come queste", "turn_id": "t1", "seed_titles": [{"title": "Alfa", "original_title": None, "year": 2000}]})
+    meta = got["metadata"]["series_rag"]
+    assert [i["title"] for i in meta["items"]] == ["Gamma"] and got["trace"][0]["data"]["notes"]["seeded_from_set"] == 1

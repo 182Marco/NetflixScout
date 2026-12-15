@@ -9,7 +9,7 @@ from typing import Callable
 import numpy as np
 
 from ...shared.text import norm, unit
-from .index import Film, FilmIndex
+from .index import Film, FilmIndex, in_restriction
 from .models import Signals
 
 Embed = Callable[[list[str]], np.ndarray]
@@ -131,9 +131,11 @@ def penalised(pool: list[Film], ctx: Context, lam: float) -> list[Film]:
 
 
 def search(index: FilmIndex, embed: Embed, signals: Signals, request: str, *, k: int, settings: Settings,
-           reorder: Reorder | None = None) -> Output:
+           reorder: Reorder | None = None, restrict: dict | None = None) -> Output:
     ctx = build_context(index, embed, signals, settings)
-    raw = index.search(ctx.P, limit=settings.pool, flt=index.positive_filter(signals))
+    raw = index.search(ctx.P, limit=settings.pool, flt=index.positive_filter(signals, restrict) if restrict else index.positive_filter(signals))
+    if restrict:
+        raw = [f for f in raw if in_restriction(f, restrict)]
     for f in raw:       # the retrieval similarity, kept for the trace
         f.score = float(f.vector @ ctx.P)
     kept = [f for f in raw if not is_cited(f, ctx) and not franchise_hit(f, ctx) and not genre_or_format_hit(f, ctx)]

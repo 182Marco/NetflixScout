@@ -13,6 +13,22 @@ from .signals import SeriesSignals
 from .text import norm, unit
 
 
+def restriction_filter(restrict: dict) -> models.Filter:
+    """Items whose IMDb id is listed OR whose base title is listed (the listed works are series or TV films: the level filter stays with the request)."""
+    ids = [str(i) for i in restrict.get("imdb_ids") or [] if i]
+    names = sorted({n for t in restrict.get("titles") or [] for n in (norm(t.get("title") or ""), norm(t.get("original_title") or "")) if n})
+    should = ([models.FieldCondition(key="imdb_id", match=models.MatchAny(any=ids))] if ids else []) + (
+        [models.FieldCondition(key="title_norm", match=models.MatchAny(any=names)), models.FieldCondition(key="original_title_norm", match=models.MatchAny(any=names))] if names else [])
+    return models.Filter(should=should) if should else models.Filter(must=[models.FieldCondition(key="imdb_id", match=models.MatchValue(value="__none__"))])
+
+
+def in_restriction(item: "Item", restrict: dict) -> bool:
+    if item.imdb_id and item.imdb_id in {str(i) for i in restrict.get("imdb_ids") or []}:
+        return True
+    mine = {norm(item.title), norm(item.series_title or "")} - {""}
+    return any(mine & ({norm(t.get("title") or ""), norm(t.get("original_title") or "")} - {""}) for t in restrict.get("titles") or [])
+
+
 @dataclass
 class Item:
     point_id: str
@@ -115,8 +131,10 @@ class SeriesIndex:
         got = self.lookup(models.Filter(must=[_eq("record_id", item.series_id)]), limit=1)
         return got[0] if got else None
 
-    def positive_filter(self, sg: SeriesSignals, *, series_ids: list[str] | None = None) -> models.Filter:
+    def positive_filter(self, sg: SeriesSignals, *, series_ids: list[str] | None = None, restrict: dict | None = None) -> models.Filter:
         must: list = [_eq("entity_type", sg.level)]
+        if restrict:
+            must.append(restriction_filter(restrict))
         if sg.level in ("series", "tv_movie") and not sg.about_manga_or_original_work:
             must.append(_eq("default_search_eligible", True))
         if series_ids is not None:

@@ -90,6 +90,12 @@ def language_name(code: str | None) -> str:
 # Tool parameter set by the orchestrator: identifies the turn. A turn can run several tools,
 # so per-turn limits (TMDb calls, YouTube searches) are counted per `turn_id`, not per run.
 TOOL_PARAM_TURN_ID = "turn_id"
+# Set by the orchestrator ONLY (never read from the planner, whose value is dropped): the works a RAG search is confined to under a strict_subset scope,
+# `{"imdb_ids": [...], "titles": [{"title", "original_title", "year"}]}`. See `result_sets.restrict_payload`.
+TOOL_PARAM_RESTRICT_TO = "restrict_to"
+# Same rule, for a seed_expansion scope: the works a RAG search starts FROM (cited as references of closeness, hence also left out of its results),
+# `[{"title", "original_title", "year"}]`. See `result_sets.seed_payload`.
+TOOL_PARAM_SEEDS = "seed_titles"
 
 
 # Result of one tool run, set by the tool in `result["outcome"]` (outside `metadata`, so it
@@ -102,6 +108,38 @@ OUTCOME_ERROR = "error"
 # has more to give and describes what it already gave, so the orchestrator asks the planner whether
 # to go on (`{"available": bool, "reasons": [str], "summary": str}`). Tools without it are unaffected.
 RESULT_FOLLOW_UP = "follow_up"
+
+
+# Result sets: the lists a turn SHOWED to the user, kept (outside the history text) so that "among these" / "like these" of
+# a later turn points at data, not at words. Neutral like the rest of this module; built by `result_sets.py`.
+RESULT_SET_KINDS = ("movie", "series", "person")
+
+
+class ResultItem(BaseModel):
+    """One listed work or person with the metadata the source already gave (never filled in afterwards)."""
+
+    n: int
+    title: str
+    original_title: str | None = None
+    year: int | None = None
+    imdb_id: str | None = None
+    tmdb_id: int | None = None
+    work_id: int | None = None
+    person_id: int | None = None
+    original_language: str | None = None
+    director: str | None = None
+    country: str | None = None
+
+
+class ResultSet(BaseModel):
+    """A list the user saw: where it came from, the filters that made it, the items in the order shown."""
+
+    set_id: str
+    kind: Literal["movie", "series", "person"]
+    source_tool: str
+    operation: str | None = None
+    filters: dict[str, Any] = Field(default_factory=dict)
+    items: list[ResultItem] = Field(default_factory=list)
 
 
 def tool_outcome(status: str, reason: str | None = None) -> dict[str, str | None]:
@@ -229,5 +267,7 @@ class TurnResult(BaseModel):
     item_refs: list[Any] = Field(default_factory=list)
     # Requests that contradicted a user setting and lost to it: [{"setting": ..., "requested": ...}] (see `preferences/policy.py`).
     settings_conflicts: list[dict[str, str]] = Field(default_factory=list)
+    # The queue of lists shown so far, this turn's included (kept by the channel for the next turn; see `result_sets.py`).
+    result_sets: list["ResultSet"] = Field(default_factory=list)
     # Where the time went (milliseconds): classifier, planner calls, tools, local SQL, answer. Measurement only; no channel shows it.
     timings: dict[str, Any] = Field(default_factory=dict)

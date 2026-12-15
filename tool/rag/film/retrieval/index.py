@@ -47,6 +47,29 @@ def film_from_point(pt) -> Film:
         float(getattr(pt, "score", 0) or 0), vec)
 
 
+def restriction_filter(restrict: dict) -> models.Filter:
+    """Films whose IMDb id is listed OR whose normalised title (Italian or original) is listed; the year is checked afterwards (`in_restriction`)."""
+    ids = [str(i) for i in restrict.get("imdb_ids") or [] if i]
+    names = sorted({n for t in restrict.get("titles") or [] for n in (norm(t.get("title") or ""), norm(t.get("original_title") or "")) if n})
+    should = ([models.FieldCondition(key="imdb_id", match=models.MatchAny(any=ids))] if ids else []) + (
+        [models.FieldCondition(key="title_norm", match=models.MatchAny(any=names)), models.FieldCondition(key="original_title_norm", match=models.MatchAny(any=names))] if names else [])
+    # nothing to match = nothing may match (a filter on an impossible id), never the whole catalogue
+    return models.Filter(should=should) if should else models.Filter(must=[models.FieldCondition(key="imdb_id", match=models.MatchValue(value="__none__"))])
+
+
+def in_restriction(film: "Film", restrict: dict) -> bool:
+    """The exact check after Qdrant: the IMDb id is listed, or a listed title matches with a year within one (a homonym of another year is not the film)."""
+    if film.imdb_id and film.imdb_id in {str(i) for i in restrict.get("imdb_ids") or []}:
+        return True
+    mine = {norm(film.title), norm(film.original_title)} - {""}
+    for t in restrict.get("titles") or []:
+        if mine & ({norm(t.get("title") or ""), norm(t.get("original_title") or "")} - {""}):
+            year = t.get("year")
+            if not year or not film.year or abs(film.year - year) <= 1:
+                return True
+    return False
+
+
 class FilmIndex:
     def __init__(self, *, url: str, collection: str, client: QdrantClient | None = None, timeout: float = 30.0):
         self.collection = collection
@@ -77,9 +100,11 @@ class FilmIndex:
         pool = exact or films
         return sorted(pool, key=lambda f: f.year or 9999)[0] if pool else None
 
-    def positive_filter(self, sg: Signals) -> models.Filter | None:
-        """Filters the request states as WANTED, evaluated by Qdrant."""
+    def positive_filter(self, sg: Signals, restrict: dict | None = None) -> models.Filter | None:
+        """Filters the request states as WANTED, evaluated by Qdrant. `restrict` (set by the orchestrator, see `restriction_filter`) confines the search to given films."""
         must = []
+        if restrict:
+            must.append(restriction_filter(restrict))
         if sg.year_from is not None or sg.year_to is not None:
             must.append(models.FieldCondition(key="year", range=models.Range(gte=sg.year_from, lte=sg.year_to)))
         if sg.countries:
