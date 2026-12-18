@@ -176,11 +176,18 @@ FILTER_FIELDS = {"year": int, "original_language": str, "country": str, "directo
 FILTER_OPS = ("eq", "ne", "gt", "gte", "lt", "lte")
 
 SCOPE_RULE = (
-    "Se la richiesta si riferisce a questi elenchi («tra questi», «di questi», «quelli», «il terzo», «come questi», «altri dello stesso regista»), aggiungi al JSON la chiave "
-    "scope: {\"mode\": ..., \"set_id\": ..., \"picks\": [numeri], \"filter\": {...}}. mode strict_subset: la risposta riguarda SOLO gli elementi di quell'elenco (picks = i numeri degli "
-    "elementi, solo se la richiesta ne indica alcuni): non cercare altri titoli. mode seed_expansion: gli elementi sono il PUNTO DI PARTENZA di una nuova ricerca (titoli simili, altri film "
-    "di una persona dell'elenco) e il risultato può uscire dall'elenco. filter solo con strict_subset e solo per un criterio semplice sui dati già in elenco: "
-    "{\"field\": year|original_language|country|director, \"op\": eq|ne|gt|gte|lt|lte, \"value\": ...}. set_id è uno di quelli elencati sopra, mai un altro e mai un id scritto a memoria. "
+    "Se la richiesta riguarda questi elenchi aggiungi al JSON la chiave scope: {\"mode\": ..., \"set_id\": ..., \"picks\": [numeri], \"filter\": {...}}. "
+    "Decidi dalla RISPOSTA che l'utente si aspetta. "
+    "(1) mode strict_subset: la risposta sta TUTTA dentro l'elenco, cioè l'utente chiede di scegliere, ordinare, filtrare, confrontare, valutare o descrivere elementi che "
+    "l'elenco già contiene («tra questi quale ha la scenografia più bella», «di questi il più recente», «il terzo di cosa parla», «quelli prima del 1980», «confronta il primo e l'ultimo»). "
+    "Non cercare altri titoli; picks = i numeri degli elementi, solo se la richiesta ne indica alcuni; filter solo per un criterio semplice sui dati già in elenco: "
+    "{\"field\": year|original_language|country|director, \"op\": eq|ne|gt|gte|lt|lte, \"value\": ...}. "
+    "(2) mode seed_expansion: gli elementi sono il PUNTO DI PARTENZA di una nuova ricerca («simili a questi», «altri film dello stesso regista», «come questi ma più recenti»); "
+    "il risultato può uscire dall'elenco. "
+    "(3) NESSUNO scope quando l'utente vuole ciò che l'elenco NON ha: più titoli di quelli elencati («dimmene almeno 10», «dimmene altri 5», «ne voglio altri», «ce ne sono altri?»), un titolo che manca o una versione diversa "
+    "(«mi hai proposto X vecchio e non quello con Al Pacino», «non c'è Heat», «perché manca Casinò?»), una lista più lunga o diversa, una lamentela su cosa l'elenco non contiene. "
+    "Una protesta o una richiesta di aggiungere NON è una selezione dentro l'elenco: è una nuova ricerca, e in standalone_query riporta il titolo o il vincolo che l'utente dice mancare. "
+    "set_id è l'identificativo COMPLETO di uno di quelli elencati sopra (per esempio T1.1), mai un altro e mai scritto a memoria. "
     "Senza riferimento agli elenchi non scrivere scope."
 )
 
@@ -232,7 +239,11 @@ def parse_scope(payload: Any, queue: list[ResultSet]) -> tuple[Scope | None, str
         return None, "no_sets"
     if not isinstance(raw, dict) or raw.get("mode") not in SCOPE_MODES:
         return None, "unknown_mode"
-    target = next((rs for rs in queue if rs.set_id == raw.get("set_id")), None)
+    wanted = str(raw.get("set_id") or "").strip().upper()
+    target = next((rs for rs in queue if rs.set_id.upper() == wanted), None)
+    if target is None and wanted:  # the turn without the list number ("T1") names one set only when the turn made exactly one: never a guess between several
+        same_turn = [rs for rs in queue if rs.set_id.upper().startswith(wanted + ".")]
+        target = same_turn[0] if len(same_turn) == 1 else None
     if target is None:
         return None, "unknown_set"
     picks_raw = raw.get("picks") or []

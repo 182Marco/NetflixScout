@@ -72,6 +72,7 @@ def run_film_index(*, config: dict, query: str, query_hint: str | None = None, r
     if index.count() == 0:
         raise RuntimeError(f"The film collection '{index.collection}' is empty or missing: start Qdrant (scripts/start_qdrant.sh) and check rag.vectorstore.collection.")
     k = int(config["retrieval"]["k_finale"])
+    k_bounds = config["retrieval"].get("k_by_request")  # set by the tool when the planner gave no k_finale: the count the user asked for may then replace the default
     notes: dict[str, Any] = {}
     text = query if not query_hint or query_hint.strip() == query.strip() else f"{query}\n\nPlanner rewrite: {query_hint.strip()}"
     try:
@@ -88,10 +89,26 @@ def run_film_index(*, config: dict, query: str, query_hint: str | None = None, r
                 signals.like_titles.append(TitleRef(title_it=s.get("title") or name, title_original=name, year=s.get("year"), summary_it=blurb, summary_en=blurb))
                 have.add(norm(name))
         notes["seeded_from_set"] = len(seeds)
+    if k_bounds and signals.requested_count:
+        k = max(int(k_bounds.get("min") or 1), min(int(signals.requested_count), int(k_bounds.get("max") or signals.requested_count)))
+        notes["k_from_request"] = k
     embed = make_embed(config["embedding"]["model"], config["embedding"].get("dimensions"))
     rr = fi.get("rerank") or {}
     reorder = make_reorder(rr) if rr.get("enabled", True) else None
-    out = search(index, embed, signals, query, k=k, settings=settings_from(config), reorder=reorder, restrict=restrict or None)
+    settings = settings_from(config)
+    out = search(index, embed, signals, query, k=k, settings=settings, reorder=reorder, restrict=restrict or None)
+    if not restrict and len(out.films) < k:
+        # Hard filters the parser inferred (plot words, countries) may leave fewer films than asked: retry once per step with fewer of them. Actors, directors and years stay: the user stated them.
+        for dropped in (("rare_terms",), ("rare_terms", "countries")):
+            relaxed = signals.model_copy(update={name: [] for name in dropped if getattr(signals, name)})
+            if relaxed == signals:
+                continue
+            retry = search(index, embed, relaxed, query, k=k, settings=settings, reorder=reorder)
+            if len(retry.films) > len(out.films):
+                notes["filters_relaxed"] = [name for name in dropped if getattr(signals, name)]
+                out, signals = retry, relaxed
+            if len(out.films) >= k:
+                break
     if restrict:
         notes["restricted_to_set"] = len(restrict.get("imdb_ids") or []) or len(restrict.get("titles") or [])
         if not out.films:

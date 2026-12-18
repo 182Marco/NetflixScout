@@ -42,6 +42,8 @@ class RagTool:
         hint = planner_query if planner_query and planner_query != payload.query else None
         # The planner's `k_finale` is applied to a copy of the config, clamped to the configured limits; unusable values never fail the turn.
         retrieval, overridden = resolve_retrieval(self.config.get("retrieval") or {}, arguments)
+        if arguments.get("k_finale") is None:  # no count from the planner: the one the user asked for ("almeno 10") may replace the default, within the limits
+            retrieval = {**retrieval, "k_by_request": (self.config.get("retrieval") or {}).get("limits", {}).get("k_finale") or {}}
         arguments.pop(TOOL_PARAM_TURN_ID, None)
         restrict = arguments.pop(TOOL_PARAM_RESTRICT_TO, None)  # set by the orchestrator under a strict_subset scope
         seeds = arguments.pop(TOOL_PARAM_SEEDS, None)  # ... under a seed_expansion scope

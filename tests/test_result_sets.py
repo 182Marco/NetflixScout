@@ -258,3 +258,14 @@ def test_the_reported_conversation_end_to_end_offline(monkeypatch):
     restrict = seen["rag"][0]["restrict_to"]
     assert [t["title"] for t in restrict["titles"]] == [f"Film {i}" for i in range(1, 6)]  # nothing outside the five listed films can be searched
     assert [s.set_id for s in second.result_sets][:1] == ["T1.1"]
+
+
+def test_a_turn_id_without_the_list_number_resolves_only_when_the_turn_made_one_list():
+    from result_sets import parse_scope
+    from turn import ResultItem, ResultSet
+    one = ResultSet(set_id="T1.1", kind="movie", source_tool="rag_search", items=[ResultItem(n=1, title="A")])
+    two = ResultSet(set_id="T2.1", kind="movie", source_tool="rag_search", items=[ResultItem(n=1, title="B")])
+    twin = ResultSet(set_id="T2.2", kind="series", source_tool="tmdb_search", items=[ResultItem(n=1, title="C")])
+    assert parse_scope({"scope": {"mode": "strict_subset", "set_id": "t1"}}, [one, two, twin])[0].set_id == "T1.1"
+    assert parse_scope({"scope": {"mode": "strict_subset", "set_id": "T2"}}, [one, two, twin]) == (None, "unknown_set")  # two lists in the turn: no guess
+    assert parse_scope({"scope": {"mode": "strict_subset", "set_id": "T3"}}, [one, two, twin]) == (None, "unknown_set")

@@ -167,3 +167,48 @@ def test_seeds_become_references_of_closeness_and_leave_the_results(monkeypatch)
     assert r.notes["seeded_from_set"] == 1 and r.references["references"][0]["status"] == "resolved"
     plain = adapter.run_film_index(config=cfg, query="film come questi")
     assert "Canaris" in [c.title for c in plain.chunks] and "seeded_from_set" not in plain.notes
+
+
+class HardFilterIndex(FakeIndex):
+    """The plot word `gangster` is a hard filter that leaves one film; without it the pool has three."""
+
+    def positive_filter(self, sg):
+        return "RARE" if sg.rare_terms else None
+
+    def search(self, vector, *, limit, flt=None, with_vectors=True):
+        pool = self.films[:1] if flt == "RARE" else self.films
+        return sorted(pool, key=lambda f: -float(f.vector @ vector))[:limit]
+
+
+def _adapter_cfg(**retrieval):
+    return {"retrieval": {"k_finale": 3, **retrieval}, "embedding": {"model": "m"}, "film_index": {"rerank": {"enabled": False}}, "vectorstore": {"collection": "x"}}
+
+
+def _patch_adapter(monkeypatch, idx, signals):
+    monkeypatch.setattr(adapter, "index_for", lambda config: idx)
+    monkeypatch.setattr(adapter, "make_parse", lambda *a, **k: (lambda q: signals))
+    monkeypatch.setattr(adapter, "make_embed", lambda *a, **k: embed)
+
+
+def test_a_short_result_retries_without_the_inferred_plot_words(monkeypatch):
+    idx = HardFilterIndex([film(str(i), f"F{i}", 0.1 * i) for i in range(3)])
+    _patch_adapter(monkeypatch, idx, sig(rare_terms=["gangster"]))
+    r = adapter.run_film_index(config=_adapter_cfg(), query="q")
+    assert len(r.films) == 3 and r.notes["filters_relaxed"] == ["rare_terms"]
+
+
+def test_a_full_result_is_not_retried(monkeypatch):
+    idx = HardFilterIndex([film(str(i), f"F{i}", 0.1 * i) for i in range(3)])
+    _patch_adapter(monkeypatch, idx, sig(rare_terms=["gangster"]))
+    r = adapter.run_film_index(config=_adapter_cfg(k_finale=1), query="q")
+    assert len(r.films) == 1 and "filters_relaxed" not in r.notes
+
+
+def test_the_requested_count_replaces_the_default_only_when_the_tool_allows_it(monkeypatch):
+    idx = FakeIndex([film(str(i), f"F{i}", 0.05 * i) for i in range(12)])
+    _patch_adapter(monkeypatch, idx, sig(requested_count=10))
+    assert len(adapter.run_film_index(config=_adapter_cfg(), query="q").films) == 3
+    allowed = adapter.run_film_index(config=_adapter_cfg(k_by_request={"min": 1, "max": 10}), query="q")
+    assert len(allowed.films) == 10
+    clamped = adapter.run_film_index(config=_adapter_cfg(k_by_request={"min": 1, "max": 5}), query="q")
+    assert len(clamped.films) == 5
