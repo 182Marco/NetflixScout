@@ -62,8 +62,8 @@ services:
       CINEMA_DB_EXPERIMENTAL_PATH: /app/cinema_db/data/cinema.v5.candidate7.sqlite3
       # the chat archive is written here: a host path on the data volume, owned by the container user (uid 10001)
       WEB_API_ARCHIVE_PATH: /app/data/archive/archive.sqlite3
-      # il frontend su GitHub Pages (HTTPS, base /marco-m-netflix/) chiama il backend da questa origine
-      WEB_API_CORS_ORIGINS: https://182marco.github.io
+      # il frontend su GitHub Pages chiama il backend da queste origini: dominio personalizzato (radice) e vecchio URL github.io
+      WEB_API_CORS_ORIGINS: https://netflixscout.site,https://www.netflixscout.site,https://182marco.github.io
     volumes:
       - /srv/data/netflixscout/cinema/cinema.v4.candidate6.sqlite3:/app/cinema_db/data/cinema.v4.candidate6.sqlite3:ro
       - /srv/data/netflixscout/cinema/cinema.v5.candidate7.sqlite3:/app/cinema_db/data/cinema.v5.candidate7.sqlite3:ro
