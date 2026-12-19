@@ -14,6 +14,9 @@ RERANK_INSTRUCTIONS = (
     "You rank candidate films for a recommendation request. Use your own knowledge of every film. Best = satisfies ALL the wanted traits, genre and "
     "the explicit exclusions of the request. A candidate that shows ANY trait the user wants to avoid, belongs to an excluded franchise or is a cited "
     "film goes last, even if it is otherwise a perfect match for the positive part. Do not prefer a film because it is famous. "
+    "Explicit narrative requirements of the request (a plot device, a setting, a kind of event, e.g. a psychological test) are hard requirements like the "
+    "exclusions: a candidate that lacks them goes below the ones that have them, however famous. The candidates come in retrieval order (most similar "
+    "first): move one far down only if it fails a stated requirement. "
     "Return {top_rule}")
 
 

@@ -22,6 +22,7 @@ VERIFIED, PARTIAL, UNCERTAIN, ABSENT = "verified", "partial", "uncertain", "abse
 # Words that say a request is about the field a gap concerns (it/en/de/fr/es). The tool does not answer from them: they only decide whether to OFFER the planner
 # a further step; the planner still judges, on the request, whether it adds anything.
 LEAD_WORDS = re.compile(r"protagonist|principal|main cast|lead|leading|star(s|ring)?\b|top[- ]billed|hauptdarsteller|hauptrolle|acteurs? principa|actores principales|interpret", re.I)
+ORDER_WORDS = re.compile(r"ordine|order|guida|guide|cronolog|chronolog|watch|visione|vedere|reihenfolge|anschauen|in che ordine|where to start|da dove", re.I)
 REMAKE_WORDS = re.compile(r"remake|reboot|sequel|prequel|seguito|rifacimento|adattament|adaptation|ispirat|fortsetzung|vorgeschichte", re.I)
 AWARD_WORDS = re.compile(r"premi|riconoscimenti|palmar|awards?\b|prizes?|accolades|auszeichnung|preise|récompenses|premios", re.I)
 SOURCE_WORDS = re.compile(r"libro|romanz|book|novel|autore|autrice|author|fumett|comic|racconto|short story|play\b|opera teatrale|buch|roman\b|livre|tratt[oaie]\b|based on|basat[oaie] su|basiert|tiré|inspired by|ispirat[oaie] a", re.I)
@@ -112,6 +113,10 @@ def assess(operation: str, *, status: str, reason: str | None, data: dict[str, A
             gaps.append(_gap("relation_type", "wikipedia_search", "whether a related work is a remake, adaptation, sequel or prequel", REMAKE_WORDS))
     elif operation == "franchise":
         fields["membership"] = _field(UNCERTAIN, "'part of the series' can be a saga but also a list or collection, and a film of a saga may be missing")
+        if truncated:
+            fields["membership"] = _field(PARTIAL, "the list was cut at the limit shown")
+        # A watch order (release or chronological, with the spin-offs and series in between) is prose that the catalogue does not hold.
+        gaps.append(_gap("watch_order", "wikipedia_search", "the viewing order of the saga (release or chronological) with its series and spin-offs", ORDER_WORDS))
     elif operation in {"filmography", "collaborations", "companies"}:
         fields["list"] = _field(PARTIAL, "credits are Wikidata statements; the catalogue is incomplete, especially after 2019")
         if truncated:

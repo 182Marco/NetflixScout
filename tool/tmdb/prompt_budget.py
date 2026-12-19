@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from clock import release_status, today_in_rome
 from .models.results import Entity, RequestOutcome
 from .normalize.common import truncate
 from .operations.reference import JUSTWATCH
@@ -99,6 +100,7 @@ def card_text(entity: Entity) -> str:
 
 
 def _chunk(entity: Entity) -> dict[str, Any]:
+    status = release_status(entity.release_date)
     return {
         "id": f"tmdb:{entity.key}",
         "testo": card_text(entity),
@@ -109,6 +111,8 @@ def _chunk(entity: Entity) -> dict[str, Any]:
         "genres": ", ".join(entity.genres) or None,
         "kind": entity.kind,
         "tmdb_id": entity.tmdb_id,
+        # Computed by the code against today's date (Europe/Rome): the model must not guess "not out yet".
+        **({"release_date": entity.release_date, "release_status": status} if status else {}),
     }
 
 
@@ -222,7 +226,7 @@ def pack_context(outcomes: list[RequestOutcome], *, api_language: str, status: s
     metadata: dict[str, Any] = {"status": status, "language": api_language, "requests": requests_meta}
     if any(outcome.operation in DATED_OPERATIONS for outcome in outcomes):
         # Charts and discoveries answer "this month" / "recent": the model has no clock of its own.
-        metadata["today"] = date.today().isoformat()
+        metadata["today"] = today_in_rome().isoformat()
     packer = _Packer(metadata, chunks)
     with_data = {outcome.index for outcome, _ in shown}
 

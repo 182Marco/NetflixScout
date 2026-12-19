@@ -375,6 +375,8 @@ def companies(request: CinemaSqlInput, session: Session, limit: int) -> OpResult
 
 
 def franchise(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
+    if not request.limit:  # a saga (Star Wars, Marvel) is listed whole unless the planner asked for fewer: a watch order cut at the default limit is wrong
+        limit = MAX_LIMIT
     if any((request.title, request.work_id, request.imdb_id, request.tmdb_id, request.wikidata_id)):
         res = resolve_work(session, request)
         if res.status != RESOLVED:

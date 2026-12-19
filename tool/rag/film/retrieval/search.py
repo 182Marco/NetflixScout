@@ -26,6 +26,8 @@ class Settings:
     rerank_pool: int = 40
     default_min_year: int | None = 1960     # the oldest films (silent era, 1907-1926 and so on) are skipped unless the request is about them; None = no floor
     min_similarity: float = 0.30            # candidates less similar than this to what is wanted are junk, not recommendations; 0 = no floor
+    keep_top_dense: int = 2                 # the best candidates of the retrieval order the LLM may not push out of the final list on its own...
+    keep_margin: float = 0.05               # ...when they are this close (cosine) to the best one; 0 keeps the LLM order as is
 
 
 @dataclass
@@ -139,6 +141,27 @@ def default_floor_applies(sg: Signals, restrict: dict | None) -> bool:
     return not (restrict or sg.historical_ok or sg.year_from is not None or sg.year_to is not None or sg.directors or sg.actors or sg.rare_terms)
 
 
+def restore_dense_leaders(ranked: list[Film], head: list[Film], k: int, settings: Settings) -> int:
+    """Coherence check on the LLM reorder (in place on `ranked`): a film among the best `keep_top_dense` of the retrieval order, as similar
+    to the request as the best one (within `keep_margin`), is not left out of the first `k` by the LLM alone (it ranked on fame what the
+    request asked on plot: "Toc Toc", a psychological-test comedy, fell out). It takes the last visible place. Returns how many were restored."""
+    if not settings.keep_top_dense or not settings.keep_margin or k >= len(ranked) or not head:
+        return 0
+    best = max(f.score for f in head)
+    restored = 0
+    for leader in head[:settings.keep_top_dense]:
+        if leader.score < best - settings.keep_margin or any(leader is f for f in ranked[:k]):
+            continue
+        # swap with the last visible film that is not itself a leader
+        for pos in range(k - 1, -1, -1):
+            if not any(ranked[pos] is h for h in head[:settings.keep_top_dense]):
+                at = next(i for i, f in enumerate(ranked) if f is leader)
+                ranked[pos], ranked[at] = ranked[at], ranked[pos]
+                restored += 1
+                break
+    return restored
+
+
 def search(index: FilmIndex, embed: Embed, signals: Signals, request: str, *, k: int, settings: Settings,
            reorder: Reorder | None = None, restrict: dict | None = None, exclude: dict | None = None) -> Output:
     """`exclude` = works the user was already shown (set by the orchestrator, same shape as `restrict`): never returned again."""
@@ -176,4 +199,7 @@ def search(index: FilmIndex, embed: Embed, signals: Signals, request: str, *, k:
             seen.add(i)
             ranked.append(head[i])
     ranked += [head[i] for i in range(len(head)) if i not in seen]
+    restored = restore_dense_leaders(ranked, head, k, settings)
+    if restored:
+        notes["reorder_leaders_restored"] = restored
     return Output(ranked[:k], pool, ranked, ctx, "llm_request", notes)

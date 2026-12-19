@@ -325,3 +325,23 @@ def test_the_lists_of_a_turn_are_kept_for_the_next_one_and_not_in_the_history() 
     seen = orchestrator.calls[1]["result_sets"]
     assert seen and all(rs.set_id.startswith("T1.") for rs in seen)
     assert all("T1." not in m["content"] for m in orchestrator.calls[1]["history"])
+
+
+def test_a_message_with_separators_and_several_blocks_reaches_the_orchestrator_whole() -> None:
+    """A pasted text with `---` and blank lines is ONE message: nothing is split, joined with the previous turn or cut by the backend."""
+    pasted = "Prima domanda su Nolan\n\n---\n\nSeconda: film come Heat?\n---\nTerza riga"
+    orchestrator = FakeOrchestrator("Ok.")
+    with make_client(orchestrator) as client:
+        conversation_id = _open(client)
+        _send(client, conversation_id, "primo messaggio")
+        _send(client, conversation_id, pasted)
+
+    assert [call["query"] for call in orchestrator.calls] == ["primo messaggio", pasted]
+
+
+def test_a_message_over_the_limit_is_refused_not_cut() -> None:
+    with make_client(FakeOrchestrator(), max_message_chars=20) as client:
+        conversation_id = _open(client)
+        response = client.post(f"/conversations/{conversation_id}/messages", json={"content": "a---b\n" * 10})
+
+    assert (response.status_code, response.json()["error"]["code"]) == (422, "message_too_long")

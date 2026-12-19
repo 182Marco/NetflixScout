@@ -92,7 +92,7 @@ def test_positive_filters_are_given_to_the_index():
 
 def test_the_reorder_decides_the_order_and_a_failure_keeps_the_penalty_order():
     idx = FakeIndex([film("a", "A", 0.0), film("b", "B", 0.1), film("c", "C", 0.2)])
-    out = search(idx, embed, sig(), "q", k=2, settings=Settings(), reorder=lambda *a: [2, 1])
+    out = search(idx, embed, sig(), "q", k=2, settings=Settings(keep_top_dense=0), reorder=lambda *a: [2, 1])
     assert titles(out) == ["C", "B"] and out.engine == "llm_request"
 
     def boom(*a):
@@ -212,3 +212,18 @@ def test_the_requested_count_replaces_the_default_only_when_the_tool_allows_it(m
     assert len(allowed.films) == 10
     clamped = adapter.run_film_index(config=_adapter_cfg(k_by_request={"min": 1, "max": 5}), query="q")
     assert len(clamped.films) == 5
+
+
+def test_the_reorder_cannot_push_the_closest_match_out_of_the_visible_list():
+    """Coherence check: "Toc Toc" (retrieval leader) fell out because the LLM ranked on fame; a leader within the margin of the best stays visible."""
+    idx = FakeIndex([film("a", "A", 0.0), film("b", "B", 0.1), film("c", "C", 0.2)])
+    out = search(idx, embed, sig(), "q", k=2, settings=Settings(), reorder=lambda *a: [2, 1, 0])
+    assert set(titles(out)) == {"A", "B"} and out.notes["reorder_leaders_restored"] == 1
+    off = search(idx, embed, sig(), "q", k=2, settings=Settings(keep_top_dense=0), reorder=lambda *a: [2, 1, 0])
+    assert titles(off) == ["C", "B"] and "reorder_leaders_restored" not in off.notes
+
+
+def test_a_leader_the_reorder_keeps_in_the_list_is_not_touched():
+    idx = FakeIndex([film("a", "A", 0.0), film("b", "B", 0.1), film("c", "C", 0.2)])
+    out = search(idx, embed, sig(), "q", k=2, settings=Settings(), reorder=lambda *a: [1, 0, 2])
+    assert titles(out) == ["B", "A"] and "reorder_leaders_restored" not in out.notes

@@ -118,3 +118,11 @@ def test_what_a_stored_relation_proves_comes_from_the_kinds_of_the_two_works(rel
     from tool.cinema_db.operations import relation_nature
 
     assert relation_nature(relation, direction, kind, related) == expected
+
+
+def test_a_franchise_watch_order_offers_one_wikipedia_step_only_when_asked():
+    _, gaps = check("franchise", data={})
+    assert [g["tool"] for g in offer(gaps, "Qual è l'ordine di visione di Star Wars?")] == ["wikipedia_search"]
+    assert [g["tool"] for g in offer(gaps, "Breaking Bad watch order guide")] == ["wikipedia_search"]
+    assert offer(gaps, "Quali film fanno parte di Star Wars?") == []
+    assert check("franchise", truncated=True)[0]["membership"]["state"] == PARTIAL

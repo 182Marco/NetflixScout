@@ -672,3 +672,12 @@ def test_the_planner_can_name_the_german_edition_and_an_unknown_one_is_refused()
     assert WikipediaToolInput.model_validate({"query": "q", "topic": "Das Boot", "language": "de"}).language == "de"
     with pytest.raises(ValidationError):
         WikipediaToolInput.model_validate({"query": "q", "topic": "Das Boot", "language": "fr"})
+
+
+def test_ui_hint_sentences_never_reach_the_model_only_codes_do() -> None:
+    """`Indica l'anno del film…` is presenter text (UI). The prompt metadata carries the codes (`specify_year`), never the sentence."""
+    tool, _ = make_tool(lambda mode, params: lookup_answer())  # nothing found: the lookup hint is raised
+    result = run_tool(tool, topic="Solaris")
+    prompt_side = json.dumps({"metadata": result["metadata"], "follow_up": result.get(RESULT_FOLLOW_UP)}, ensure_ascii=False)
+    for sentence in ("Indica l'anno", "Give the film's year", "Nenne das Jahr"):
+        assert sentence not in prompt_side

@@ -10,6 +10,7 @@ from typing import Any, Callable, Iterable, Mapping, Protocol, Sequence, runtime
 from openai import OpenAI
 
 from answer_stream import AnswerFieldStream
+from clock import clock_rule
 from result_sets import BLOCKED_BY_SCOPE, exclude_payload, shown_block, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
 
 from wikipedia_identity import WIKIPEDIA_TOOL, with_known_identity
@@ -459,7 +460,7 @@ class LLMOrchestrator:
         """Prompt of the final answer. `tool_results` (a turn with several tools, in
         execution order) takes the place of `tool_result`; each result keeps its `tool_name`."""
         results = tool_results or [tool_result or {}]
-        summary_lines = [f"Domanda utente: {query}"]
+        summary_lines = [f"Domanda utente: {query}", clock_rule()]  # the model has no clock: today's date comes from the system
         if scope_text:
             summary_lines.append(scope_text)
         if not any(results):  # an answer from the lists alone: no tool ran
@@ -513,9 +514,10 @@ class LLMOrchestrator:
                 year = chunk.get("release_year") or chunk.get("release_date") or ""
                 genres = chunk.get("genres") or ""
                 score = chunk.get("score")
+                status = f" | release_status={chunk['release_status']}" if chunk.get("release_status") else ""
                 lines.append(
                     f"[{idx}] {title + ' ' + year if title or year else ''} | generi={genres} "
-                    f"| score={score} | {text[:600]}"
+                    f"| score={score}{status} | {text[:600]}"
                 )
         return lines
 
