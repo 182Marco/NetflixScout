@@ -93,3 +93,57 @@ def test_a_director_box_office_query_stays_fast_on_the_real_database():
     rows = con.execute("SELECT f.work_title, f.amount FROM v_work_financial f WHERE f.kind = 'box_office' AND f.work_id IN "
                        "(SELECT work_id FROM v_credit WHERE person_name = 'Quentin Tarantino' AND role = 'director')").fetchall()
     assert rows and time.perf_counter() - start < 2.0
+
+
+# ---- year bounds -----------------------------------------------------------------------------------------------------------------------
+from result_sets import merge_replaced, replace_k  # noqa: E402
+from tool.rag.shared.years import exact_bounds, in_bounds  # noqa: E402
+
+
+def test_dopo_il_2010_excludes_2010_and_includes_2011():
+    assert exact_bounds("film usciti dopo il 2010", 2010, None) == (2011, None)
+    assert exact_bounds("movies released after 2010", 2010, None) == (2011, None)
+    assert exact_bounds("film prima del 2010", None, 2010) == (None, 2009)
+    assert exact_bounds("film dal 2010", 2010, None) == (2010, None)        # «dal» is inclusive
+    assert exact_bounds("dopo il 2010", 2011, None) == (2011, None)          # the parser already moved it
+    assert exact_bounds("film d'azione", 1990, None) == (1990, None)
+    assert in_bounds(2010, 2011, None) is False and in_bounds(2011, 2011, None) is True
+    assert in_bounds(None, 2011, None) is False and in_bounds(None, None, None) is True
+
+
+def test_film_search_drops_a_title_outside_the_bounds_before_the_narrow_k():
+    class Idx:
+        def __init__(self): self.flt = None
+        def genre_share(self, t): return 0.0
+        def resolve(self, *a, **k): return None
+        def positive_filter(self, sg, restrict=None, *, min_year=None):
+            self.sg = sg
+            return None
+        def search(self, P, *, limit, flt):
+            return [SimpleNamespace(point_id=str(y), film_id=None, title=f"F{y}", original_title=None, year=y, genres=[], franchise_ids=[], vector=P, score=0.0, work_format=None,
+                                    imdb_id=None, directors=[], cast=[], countries=[], duration_minutes=None, wikipedia_url=None, unverified=False) for y in (2010, 2011, None)]
+    idx = Idx()
+    embed = lambda texts: [[1.0, 0.0] for _ in texts]
+    sg = Signals(positive_it="x", positive_en="x", year_from=2010)
+    out = film_search.search(idx, embed, sg, "film usciti dopo il 2010", k=5, settings=film_search.Settings(), reorder=None)
+    assert [f.year for f in out.films] == [2011] and idx.sg.year_from == 2011
+
+
+# ---- replace: the list the user holds -----------------------------------------------------------------------------------------------------
+def test_after_a_replacement_the_active_list_has_the_new_title_in_the_place_and_the_others_kept():
+    queue = extract_result_sets([_films()])
+    new = extract_result_sets([{"tool": "rag_search", "arguments": {}, "result": {"metadata": {"films": [
+        {"n": 1, "imdb_id": "tt9", "title": "Nuovo", "year": 2001}, {"n": 2, "imdb_id": "tt8", "title": "Scorta", "year": 2001}]}}}], turn_index=2)
+    scope = {"mode": "replace", "set_id": "T1.1", "picks": [2]}
+    [merged] = merge_replaced(queue, new, scope)
+    assert [(it.n, it.title) for it in merged.items] == [(1, "Uno"), (2, "Nuovo"), (3, "Tre")]
+    assert merge_replaced(queue, new, {"mode": "strict_subset"}) == new and merge_replaced(queue, new, None) == new
+    assert replace_k(Scope(REPLACE, "T1.1", (2,))) == 2
+
+
+def test_the_old_list_stays_in_the_queue_so_replaced_titles_remain_excluded():
+    from result_sets import exclude_payload, push_sets
+    queue = extract_result_sets([_films()])
+    new = extract_result_sets([{"tool": "rag_search", "arguments": {}, "result": {"metadata": {"films": [{"n": 1, "title": "Nuovo", "year": 2001}]}}}], turn_index=2)
+    queue = push_sets(queue, merge_replaced(queue, new, {"mode": "replace", "set_id": "T1.1", "picks": [2]}))
+    assert {t["title"] for t in exclude_payload(queue, "movie")["titles"]} >= {"Due", "Nuovo", "Uno", "Tre"}

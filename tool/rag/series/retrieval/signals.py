@@ -50,6 +50,7 @@ The user writes in any language; write the Italian fields in Italian. Fill the s
 - level "episode" also when the user asks which episodes a season has (with list_children=true, season_number if given); level "season" only for the season as a whole (its premise, its plot).
 - Hard constraints NEVER go into positive_it/positive_en or avoid_descriptions_it: "non troppo vecchie", "recenti" -> year_from (1990 / 2010); "non americana" ->
   avoid_countries ["Stati Uniti"]; "europee" -> countries. historical_ok=true only for old/classic series or a named era; otherwise false.
+- "dopo il 2010" -> year_from 2011 (the stated year is excluded); "dal 2010" -> year_from 2010; "prima del 2010" -> year_to 2009.
 - Cited references ("tipo Dark o Severance", "simile a X", "stile di X", "atmosfere di X") go in like_titles with the title as the user wrote it, even inside a request that also asks for films.
 - year/countries/cast_names/creator_names/subtypes only when explicit. rare_terms: ONLY single Italian words that the user states verbatim and that must appear in the plot (a character name, a place, an object); never a phrase, never a theme, never a translation; empty for thematic requests (most requests).
 - "poche puntate", "pochi episodi", "miniserie", "da finire in un weekend" -> short_run=true; "al massimo N episodi" -> max_episodes=N (and short_run=true). Never part of positive_it.

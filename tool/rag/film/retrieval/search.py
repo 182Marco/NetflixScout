@@ -10,6 +10,7 @@ import numpy as np
 
 from ...shared.text import norm, unit
 from .index import Film, FilmIndex, in_restriction
+from ...shared.years import exact_bounds, in_bounds
 from .models import Signals
 
 Embed = Callable[[list[str]], np.ndarray]
@@ -168,12 +169,17 @@ def restore_dense_leaders(ranked: list[Film], head: list[Film], k: int, settings
 def search(index: FilmIndex, embed: Embed, signals: Signals, request: str, *, k: int, settings: Settings,
            reorder: Reorder | None = None, restrict: dict | None = None, exclude: dict | None = None) -> Output:
     """`exclude` = works the user was already shown (set by the orchestrator, same shape as `restrict`): never returned again."""
+    year_from, year_to = exact_bounds(request, signals.year_from, signals.year_to)
+    if (year_from, year_to) != (signals.year_from, signals.year_to):
+        signals = signals.model_copy(update={"year_from": year_from, "year_to": year_to})
     ctx = build_context(index, embed, signals, settings, tuple((exclude or {}).get("avoid_genres") or ()))
     floors = default_floor_applies(signals, restrict)
     flt = index.positive_filter(signals, restrict, min_year=settings.default_min_year if floors else None)
     raw = index.search(ctx.P, limit=settings.pool, flt=flt)
     if restrict:
         raw = [f for f in raw if in_restriction(f, restrict)]
+    if signals.year_from is not None or signals.year_to is not None:   # the same bounds as the Qdrant filter, checked on what came back
+        raw = [f for f in raw if in_bounds(f.year, signals.year_from, signals.year_to)]
     for f in raw:       # the retrieval similarity, kept for the trace
         f.score = float(f.vector @ ctx.P)
     notes: dict = {}

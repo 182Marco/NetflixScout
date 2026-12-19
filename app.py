@@ -28,7 +28,7 @@ from tool.tvmaze.config import load_tvmaze_config
 from tool.tvmaze.tool import TvmazeTool
 from tool.wikidata.config import load_wikidata_config
 from tool.wikidata.tool import WikidataTool
-from result_sets import extract_result_sets, next_turn_index, push_sets
+from result_sets import extract_result_sets, merge_replaced, next_turn_index, push_sets
 from tool.cinema_db.config import load_cinema_db_config
 from tool.cinema_db.tool import FINAL_INSTRUCTIONS as CINEMA_SQL_FINAL_INSTRUCTIONS
 from tool.cinema_db.tool import CinemaSqlTool
@@ -942,7 +942,7 @@ def handle_query(
         history_compacted=compacted,
         item_refs=list(decision.get("final_lists") or []),
         settings_conflicts=list(decision.get("settings_conflicts") or []),
-        result_sets=push_sets(queue, extract_result_sets(list(decision.get("calls") or []), turn_index=next_turn_index(queue))),
+        result_sets=push_sets(queue, merge_replaced(queue, extract_result_sets(list(decision.get("calls") or []), turn_index=next_turn_index(queue)), decision.get("scope"))),
         timings={"classifier_ms": classifier_ms, **(decision.get("timings") or {}), "compaction_ms": int((time.monotonic() - compact_started) * 1000) if compacted else 0,
                  "turn_ms": int((time.monotonic() - turn_started) * 1000)},
     )

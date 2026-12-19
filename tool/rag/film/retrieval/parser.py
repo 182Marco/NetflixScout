@@ -33,6 +33,7 @@ Negative part (be exact, and never wider than the user's words):
 
 Hard constraints NEVER go into positive_it/positive_en and never into avoid_descriptions: they become filters.
 - "non troppo vecchi", "recenti", "moderni", "niente film d'epoca" -> year_from (1990 for "non troppo vecchi/moderni", 2010 for "recenti"); "dagli anni 2000" -> year_from 2000.
+  "dopo il 2010" / "after 2010" -> year_from 2011 (the stated year is excluded); "dal 2010" / "since 2010" -> year_from 2010; "prima del 2010" -> year_to 2009; "entro il 2010" -> year_to 2010.
 - "non americano", "non statunitense", "senza film USA" -> avoid_countries ["Stati Uniti"] (Italian country names as Wikipedia writes them); "europei" -> countries.
 - "escludi le serie TV", "solo film" -> avoid_formats ["series"]; "niente cortometraggi" -> ["short"]; "niente animazione" -> ["animated"].
 - historical_ok=true only when the user wants old/classic/silent films or names an era; otherwise false.

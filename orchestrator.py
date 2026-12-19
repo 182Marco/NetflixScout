@@ -11,7 +11,7 @@ from openai import OpenAI
 
 from answer_stream import AnswerFieldStream
 from clock import clock_rule
-from result_sets import BLOCKED_BY_SCOPE, REPLACE, replace_block, replace_constraints, exclude_payload, shown_block, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
+from result_sets import BLOCKED_BY_SCOPE, REPLACE, replace_block, replace_k, replace_constraints, exclude_payload, shown_block, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
 
 from wikipedia_identity import WIKIPEDIA_TOOL, with_known_identity
 from turn import (
@@ -1224,6 +1224,8 @@ class LLMOrchestrator:
             tool_result = self.tools[current.tool].run(
                 query=standalone_query,
                 params={**(tool_overrides or {}), TOOL_PARAM_TURN_ID: turn_id, **{k: v for k, v in current.arguments.items() if k not in (TOOL_PARAM_RESTRICT_TO, TOOL_PARAM_SEEDS, TOOL_PARAM_EXCLUDE)},
+                        # a replacement asks for one title per place (+1 spare): the count is the code's, not the planner's
+                        **({("k_final" if current.tool == "series_rag_search" else "k_finale"): replace_k(scope)} if replacing and RESTRICTABLE_TOOLS.get(current.tool) == replace_kind else {}),
                         # only the code confines a search to a list: a value written by the planner is dropped
                         **({TOOL_PARAM_RESTRICT_TO: restrict_payload(allowed)} if allowed is not None and current.tool in RESTRICTABLE_TOOLS else {}),
                         **({TOOL_PARAM_SEEDS: seed_payload(seeds)} if seeds and RESTRICTABLE_TOOLS.get(current.tool) == seed_kind else {}),

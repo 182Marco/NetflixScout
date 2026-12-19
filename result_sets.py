@@ -211,7 +211,8 @@ SCOPE_RULE = (
     "Una protesta o una richiesta di aggiungere NON è una selezione dentro l'elenco: è una nuova ricerca, e in standalone_query riporta il titolo o il vincolo che l'utente dice mancare. "
     "(2b) mode replace: l'utente chiede di SOSTITUIRE uno o più elementi dell'elenco con altri («sostituisci il terzo con un altro genere», «cambiami il secondo, è una commedia»): "
     "picks = i numeri degli elementi da sostituire (obbligatori), nessun filter; è una nuova ricerca di UN titolo per ogni posto, che esclude il genere degli elementi tolti e "
-    "eredita le esclusioni dell'elenco (per esempio i paesi evitati). "
+    "eredita le esclusioni dell'elenco (per esempio i paesi evitati). In standalone_query scrivi SOLO i vincoli rimasti (anno, paese, formato) e il genere o il tratto nuovo richiesto: "
+    "NON riportare tema, trama o parole chiave dei titoli sostituiti, né il tema dell'elenco di partenza (sono ciò che l'utente non vuole più); k_finale lo imposta il codice. "
     "set_id è l'identificativo COMPLETO di uno di quelli elencati sopra (per esempio T1.1), mai un altro e mai scritto a memoria. "
     "Senza riferimento agli elenchi non scrivere scope."
 )
@@ -510,6 +511,29 @@ def replace_constraints(scope: Scope, queue: list[ResultSet]) -> dict[str, Any]:
     return {**({"avoid_genres": genres} if genres else {}), **({"avoid_countries": countries} if countries else {})}
 
 
+def replace_k(scope: Scope) -> int:
+    """How many titles a replacement asks the RAG for: one per replaced place plus a spare, used only if one of the first does not meet the request's constraints."""
+    return len(scope.picks) + 1
+
+
+def merge_replaced(queue: list[ResultSet], new_sets: list[ResultSet], scope: dict[str, Any] | None) -> list[ResultSet]:
+    """After a `replace` turn the list the user holds is the old one with the picked places swapped: the new titles take the places in order, the others keep
+    theirs (same numbers), and the spare is dropped. That merged list replaces the raw search result in the queue (a later «il 2°» then means what the user sees);
+    the old list stays in the queue, so every title of it, the replaced ones included, is still excluded from new searches. Without a usable source or a new list
+    of the same kind, `new_sets` is returned unchanged. Pure."""
+    if not scope or scope.get("mode") != REPLACE:
+        return new_sets
+    source = next((rs for rs in queue if rs.set_id == scope.get("set_id")), None)
+    picks = [int(p) for p in scope.get("picks") or []]
+    fresh = next((rs for rs in new_sets if source is not None and rs.kind == source.kind and rs.source_tool == source.source_tool), None)
+    if source is None or fresh is None or not picks:
+        return new_sets
+    swapped = {n: it for n, it in zip(sorted(picks), fresh.items)}
+    items = [(swapped.get(it.n) and swapped[it.n].model_copy(update={"n": it.n})) or it for it in source.items if it.n not in picks or it.n in swapped]
+    merged = fresh.model_copy(update={"items": items, "filters": {**source.filters, **fresh.filters}})
+    return [merged if rs is fresh else rs for rs in new_sets]
+
+
 def replace_block(scope: Scope, queue: list[ResultSet], constraints: dict[str, Any]) -> str:
     """Text for the final answer under `replace`: which places are swapped, what the search left out, and that the other places stay."""
     source = next((rs for rs in queue if rs.set_id == scope.set_id), None)
@@ -522,5 +546,7 @@ def replace_block(scope: Scope, queue: list[ResultSet], constraints: dict[str, A
         parts.append("La ricerca ha escluso i generi: " + ", ".join(constraints["avoid_genres"]) + ".")
     if constraints.get("avoid_countries"):
         parts.append("La ricerca ha mantenuto l'esclusione dei paesi: " + ", ".join(constraints["avoid_countries"]) + ".")
-    parts.append("Se i risultati non hanno un titolo che rispetta questi vincoli, dillo: non reintrodurre un titolo escluso e non proporre uno dello stesso genere.")
+    parts.append(f"I risultati sono {len(scope.picks) + 1}: i primi {len(scope.picks)} coprono i posti, l'ultimo serve solo se uno dei primi non rispetta i vincoli della richiesta "
+                 "(anno, genere, paese). Se un titolo che resta nell'elenco non rispetta i vincoli posti in questo turno, dillo e dì che esce dall'elenco attivo. "
+                 "Se non c'è un titolo valido per ogni posto, dillo: non reintrodurre un titolo escluso e non proporne uno dello stesso genere.")
     return " ".join(parts)

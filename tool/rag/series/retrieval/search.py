@@ -7,6 +7,7 @@ from typing import Callable
 import numpy as np
 from qdrant_client import models
 
+from ...shared.years import exact_bounds, in_bounds
 from .constants import DEFAULT_MIN_SIMILARITY, DEFAULT_MIN_YEAR
 from .index import Item, SeriesIndex, _eq, in_restriction
 from .signals import SeriesSignals, fallback
@@ -94,6 +95,9 @@ def search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, setti
 def _search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, settings: Settings, reorder: Reorder | None, request: str,
             restrict: dict | None, exclude: dict | None = None) -> Output:
     notes: dict = {}
+    year_from, year_to = exact_bounds(request, sg.year_from, sg.year_to)
+    if (year_from, year_to) != (sg.year_from, sg.year_to):
+        sg = sg.model_copy(update={"year_from": year_from, "year_to": year_to})
     inherited = [c for c in (exclude or {}).get("avoid_countries") or [] if c not in sg.avoid_countries]
     if inherited:                  # a replacement keeps the country exclusions the list already had (`result_sets.replace_constraints`)
         sg = sg.model_copy(update={"avoid_countries": [*sg.avoid_countries, *inherited]})
@@ -158,6 +162,8 @@ def _search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, sett
         if low:
             raw = [it for it in raw if it.score >= settings.min_similarity]
             notes["below_similarity_floor"] = len(low)
+    if (sg.year_from is not None or sg.year_to is not None) and sg.level in ("series", "tv_movie"):   # the Qdrant bounds, checked on what came back
+        raw = [it for it in raw if in_bounds(it.year, sg.year_from, sg.year_to)]
     cited = {norm(t) for t in [*sg.avoid_titles, *sg.like_titles] if norm(t)}
     kept = [it for it in raw if it.record_id not in seed_ids and it.series_id not in seed_ids
             and not ({norm(it.title), base_title_norm(it.title), norm(it.series_title), base_title_norm(it.series_title), norm(it.original_title or "")} & cited)]
