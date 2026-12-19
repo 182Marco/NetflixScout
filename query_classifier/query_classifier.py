@@ -32,7 +32,7 @@ _CINEMA_WORDS = re.compile(
     r'anime|attor\w*|actor\w*|acteur\w*|schauspieler\w*|regist\w*|réalisat\w*|director\w*|cast|trama|plot|'
     r'oscar\w*|golden\s+globe|emmy\w*|premi\w*|award\w*|festival|cannes|venezia|berlinale|box\s+office|'
     r'incass\w*|sceneggiatura|documentar\w*|episodi\w*|episode\w*|stagion\w*|season\w*|netflix|doppiaggio|'
-    r'streaming|trailer|movie\w*|tv|dirett\w*|recit\w*|interpret\w*)\b',
+    r'streaming|trailer|movie\w*|tv|dirett\w*|recit\w*|interpret\w*|locandin\w*|poster\w*|metadat\w*|database\s+locale|local\s+database|uscit[ae]\s+(del\s+|in\s+)?(19|20)\d\d)\b',
     re.IGNORECASE,
 )
 
@@ -157,6 +157,7 @@ _SYSTEM_PROMPT = (
     'strumenti, il database, le fonti, perché un risultato è vuoto o diverso), anche con refusi, frasi sgrammaticate o '
     'senza nominare film (es. \'ok ma se il database non ti dà nulla come fanno gli altri tool?\'), sono '
     'conversation_followup, mai clearly_off_topic: giudica l\'ultima query alla luce dei messaggi precedenti. '
+    'Anche le domande sull\'interfaccia o sul catalogo locale dell\'app (la home, le uscite mostrate, le locandine o i metadati mancanti, cosa c\'è già nel database locale) sono cinema_related o conversation_followup. '
     'Scrivi anche language, come sopra. '
     'Ritorna solo JSON valido con le chiavi reason, topic, jailbreak, language e block_reply, in quest\'ordine.'
 )

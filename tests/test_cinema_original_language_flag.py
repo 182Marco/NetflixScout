@@ -276,7 +276,7 @@ def test_the_experimental_check_rejects_a_missing_file(tmp_path: Path):
 
 # ---- phase 4B: the planner prompt, the six live-evaluation cases, invariance without the flag ----------------------------------------
 
-NO_FLAG_PLANNING_SHA256 = "2bdaf2997d3ee18e6b0c13e934e1f79589471b4ab523de999b9fb07c6e8b46e6"  # planning instructions with the default configuration, before phase 4B
+NO_FLAG_PLANNING_SHA256 = "12fbb7355e4ea3fc6e851e4ffc7b96a018995e5a46ae7ef3e7d9d4e94aff7f50"  # planning instructions with the default configuration, before phase 4B
 
 
 def _built(tmp_path_or_db: Path | None, flag: bool):

@@ -25,6 +25,7 @@ RANKING_MAX_LIMIT = 20      # awards_ranking: never more, whatever `limit` says
 MAX_LIMIT = 50            # the SQL guard never returns more
 TURNS_REMEMBERED = 16     # turn budgets kept in memory
 MAX_TEXT_CHARS = 200
+MAX_FAILURES_PER_TURN = 3  # refused or timed-out statements after which cinema_sql stops trying and the limit is declared
 IDS_FOR_FIRST = 15        # works of a list that get their external ids (one query; the SQL guard allows 16 parameters)
 
 LICENSE_TEXT = "Contains data from Wikipedia (CC BY-SA 4.0) and Wikidata (CC0 1.0)."

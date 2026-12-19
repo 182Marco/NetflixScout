@@ -8,6 +8,7 @@ from dataclasses import dataclass
 class QueryLimits:
     max_rows: int = 50
     timeout_ms: int = 2000
+    analytic_timeout_ms: int = 8000  # statements that aggregate (GROUP BY / HAVING): they read every credit of a role, which the plain deadline cannot cover
     max_sql_chars: int = 2000
     max_params: int = 16
     max_param_chars: int = 200

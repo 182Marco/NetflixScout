@@ -235,6 +235,9 @@ def _failure(query: str, error: str, *, operation: str | None = None, calls: lis
     }
     if error in {"db_missing", "policy_mismatch"}:  # the local tool cannot work at all: an online tool can still answer
         result[RESULT_FOLLOW_UP] = {"available": True, "reasons": [error], "summary": _summary(operation or "unknown", "error", error)}
+    elif error == "failure_limit":  # the planner stops trying free SQL: the limit is declared, at most one external step
+        result[RESULT_FOLLOW_UP] = {"available": True, "reasons": [error], "summary": "cinema_sql stopped after repeated failures: this question (an intersection across large views) does not fit the local schema within the time limits. "
+                                    "Do NOT write more SQL for it. Answer with what the earlier steps established, say plainly that the local database cannot answer the rest, and use at most one external step for a part it can really answer."}
     elif error.startswith("rejected:") or error in SQL_RETRY_ERRORS:  # a free SQL statement failed: the planner gets the reason and may fix or split it ONCE
         result[RESULT_FOLLOW_UP] = {"available": True, "reasons": [error], "summary": _sql_failure_summary(error, details.get("message"))}
     elif error == "invalid_request":  # the arguments broke a rule of the tool: the planner may correct them ONCE (the rule is in the summary) or go to an external tool

@@ -582,8 +582,8 @@ CONFIG = {
             "max_candidates": 10,  # = the maximum `k_finale`: every film the RAG returns gets its poster card
             # The tools that return no chunks (cinema_sql, omdb, wikidata, tvmaze): the works with an IMDb id in their metadata get the same cards,
             # on a budget of their own so that `tmdb_search` and the posters never starve each other.
-            "metadata_max_candidates": 15,  # = `IDS_FOR_FIRST` of cinema_sql
-            "poster_calls": 20,
+            "metadata_max_candidates": 10,  # cards for the first ten works of a list (a filmography of 15+ films used to cost 15+ `/find`)
+            "poster_calls": 12,
         },
         "verbose": False,
         "conversation": {

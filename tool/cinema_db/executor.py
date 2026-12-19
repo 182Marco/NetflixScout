@@ -1,6 +1,7 @@
 """Runs a ValidatedQuery on a GuardedConnection with a deadline, row and size caps and a plan check."""
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -24,11 +25,20 @@ class QueryResult:
     views: tuple[str, ...]
 
 
+_AGGREGATING = re.compile(r"\b(GROUP\s+BY|HAVING)\b", re.IGNORECASE)
+
+
+def deadline_ms(sql: str, limits: Any) -> int:
+    """The plain deadline, or the longer analytic one for a statement that groups or filters on an aggregate (a count of credits per work reads the whole table)."""
+    return max(limits.timeout_ms, limits.analytic_timeout_ms) if _AGGREGATING.search(sql) else limits.timeout_ms
+
+
 def execute(guarded: GuardedConnection, query: ValidatedQuery) -> QueryResult:
     policy, conn = guarded.policy, guarded.conn
     limits = policy.limits
     started = time.monotonic()
-    timer = guarded.arm(limits.timeout_ms)
+    deadline = deadline_ms(query.sql, limits)
+    timer = guarded.arm(deadline)
     try:
         if policy.large_tables:
             _check_plan(conn, query, policy)
@@ -37,7 +47,7 @@ def execute(guarded: GuardedConnection, query: ValidatedQuery) -> QueryResult:
         columns = tuple(d[0] for d in cursor.description or ())
     except sqlite3.OperationalError as exc:
         if "interrupt" in str(exc).lower():
-            raise SqlTimeout(f"The query exceeded {limits.timeout_ms} ms.") from None
+            raise SqlTimeout(f"The query exceeded {deadline} ms.") from None
         raise SqlExecutionFailed(diagnose(exc)) from None
     except sqlite3.DatabaseError:
         # Includes authorizer denials ("not authorized"): the engine's text is never shown.

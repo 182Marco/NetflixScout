@@ -42,3 +42,63 @@ def test_a_column_the_views_do_not_have_is_named_in_the_rejection():
     with pytest.raises(SqlRejected) as caught:
         validate("SELECT p.birth_count FROM v_person p LIMIT 3", [], policy)
     assert "birth_count" in str(caught.value) and caught.value.code == "column_not_allowed"
+
+
+def test_a_statement_that_timed_out_is_not_run_again_in_the_same_turn(monkeypatch):
+    from tool.cinema_db.errors import SqlTimeout
+    from tool.cinema_db.session import RepeatedFailure, Session, TurnBudget
+    from tool.cinema_db import session as S
+
+    class _Policy:
+        pass
+
+    class _Guarded:
+        policy = _Policy()
+
+    class _Checked:
+        sql, params = "SELECT 1", ()
+
+    calls = []
+    monkeypatch.setattr(S, "validate", lambda sql, params, policy: _Checked())
+    def boom(g, q):
+        calls.append(1)
+        raise SqlTimeout("slow")
+    monkeypatch.setattr(S, "execute", boom)
+    session = Session(_Guarded(), TurnBudget(10))
+    for _ in range(2):
+        try:
+            session.query("SELECT 1")
+        except (SqlTimeout, RepeatedFailure) as exc:
+            last = exc
+    assert isinstance(last, RepeatedFailure) and len(calls) == 1 and session.budget.used == 1
+
+
+def test_aggregating_statements_get_the_analytic_deadline():
+    from tool.cinema_db.executor import deadline_ms
+    from tool.cinema_db.settings import QueryLimits
+
+    limits = QueryLimits()
+    assert deadline_ms("SELECT work_id FROM v_credit GROUP BY work_id HAVING COUNT(*) = 2", limits) == limits.analytic_timeout_ms
+    assert deadline_ms("SELECT title FROM v_work LIMIT 5", limits) == limits.timeout_ms
+
+
+def test_after_three_failed_statements_the_session_refuses_more(monkeypatch):
+    from tool.cinema_db import session as S
+    from tool.cinema_db.errors import SqlRejected
+    from tool.cinema_db.session import FailureLimit, Session, TurnBudget
+
+    class _Guarded:
+        policy = object()
+
+    def refuse(sql, params, policy):
+        raise SqlRejected("no", code="too_many_joins")
+
+    monkeypatch.setattr(S, "validate", refuse)
+    session = Session(_Guarded(), TurnBudget(10))
+    seen = []
+    for i in range(4):
+        try:
+            session.query(f"SELECT {i}")
+        except (SqlRejected, FailureLimit) as exc:
+            seen.append(type(exc).__name__)
+    assert seen == ["SqlRejected"] * 3 + ["FailureLimit"]
