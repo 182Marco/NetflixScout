@@ -64,8 +64,8 @@ FINAL_INSTRUCTIONS = (
     "registrati» o simili e non presentare un elenco come completo. Se total è maggiore di shown (o truncated è vero) di' che mostri solo una "
     "parte e quanti ce ne sono in tutto. Leggi le note in notes e rispettale (per esempio il cast non ha un ordine di rilievo; «basato su» "
     "comprende remake, adattamenti e opere solo ispirate; «segue» è l'ordine in una serie, non dice se è un sequel o un prequel; gli importi "
-    "restano nella valuta indicata, mai convertiti). Se status è ambiguous elenca le alternative (titolo o nome, anno, regista o ruoli) e "
-    "chiedi quale intende, dicendo quante non hai elencato se omitted_candidates è maggiore di zero; se è unverified, sono solo nomi simili, non la "
+    "restano nella valuta indicata, mai convertiti). Se status è ambiguous elenca le alternative (titolo o nome, anno, durata, regista o ruoli) e "
+    "chiedi quale intende (se la richiesta ha altre parti già risolte, rispondi comunque a quelle e riporta di ogni alternativa i dati che hanno, es. la durata, senza rifiutare il confronto), dicendo quante non hai elencato se omitted_candidates è maggiore di zero; se è unverified, sono solo nomi simili, non la "
     "risposta: dillo senza scegliere; le alternative sono quelle del catalogo locale incompleto, quindi di' «tra quelle registrate» e non dire che sono le uniche; se è not_found o empty dillo senza inventare e senza dedurre che l'opera, la persona o il dato non esistano. "
     "I conteggi di episodi per stagione non sono affidabili: riporta le cifre come registrate (episodes e numbered_episodes), dicendo che il numero "
     "reale può differire, e non dichiararle certe. work_id e person_id sono identificativi interni: non citarli mai; se l'utente chiede un ID, dai imdb_id o tmdb_id. "
@@ -80,6 +80,8 @@ FINAL_INSTRUCTIONS = (
     "Le valutazioni (ratings) sono voti del pubblico (il voto IMDb e un secondo voto di utenti), ciascuno sulla propria scala (10 e 5) con il numero di voti e la data: riporta soltanto valore, scala, numero di voti e data, non fare medie né conversioni, non chiamarle giudizio della critica e non aggiungere giudizi qualitativi "
     "(«ottimo», «molto positivo», «alto», «basso», «apprezzato») che i dati non contengono. billing_order (se presente) è l'ordine di accredito dei primi del cast: presentali come cast principale in quell'ordine; gli altri non hanno ordine. "
     "In provenance, i candidati (candidates_not_attached) sono sospetti non attribuiti, mai fatti; claims e identifiers dicono da dove viene un dato: spiegali in parole semplici e non citare id interni. "
+    "Se alcuni passi sono falliti (errore, timeout, query rifiutata) ma un altro ha restituito righe, riporta quelle righe («tra quelle registrate») dicendo quali vincoli della richiesta il passo riuscito ha applicato e quali no, invece di rifiutare tutta la risposta; "
+    "se un dato richiesto non ha una colonna nelle viste (es. il numero di episodi) dì che il catalogo non lo registra in modo affidabile. "
     "Non aggiungere opere, persone o premi che non compaiono nei dati."
 )
 
@@ -151,6 +153,8 @@ def planner_schema(original_language: bool = False) -> dict[str, Any]:
             prop.pop("anyOf")
             if len(options) == 1:
                 prop.update(options[0])
+        if original_language:  # flagged variant only: the bounds that the merge of `anyOf` brought back are validated by the model, not read by the planner
+            prop = {k: v for k, v in prop.items() if k not in drop | {"minItems"}}
         if name == "params":
             prop["items"] = {}  # free scalars: the model validates the types
         if original_language:  # flagged variant only: the bounds that the merge of `anyOf` brought back are validated by the model, not read by the planner
@@ -200,6 +204,27 @@ def _summary(operation: str, status: str, reason: str | None) -> str:
             f"the entity or the data do not exist; one step to {FALLBACKS.get(operation, 'tmdb_search')} can check.")
 
 
+SQL_RETRY_ERRORS = {"execution_failed", "plan_rejected", "timeout"}
+_SQL_HINTS = {
+    "too_many_joins": "Replace joins with IN (SELECT ...) or EXISTS subqueries, or split the question in steps.",
+    "too_complex": "Split the question in simpler steps.",
+    "too_deep": "Use fewer nested subqueries or split the question in steps.",
+    "too_many_branches": "Use fewer UNION branches or split the question in steps.",
+    "column_not_allowed": "Read only the columns listed for each view in the tool description (v_person has no birth_count, for example).",
+    "plan_rejected": "Filter on work_id, person_id or role first and join on those columns; or split the question in steps.",
+    "timeout": "Filter by year, role or kind first, avoid OR/LIKE on the whole of v_work, or split the question in steps.",
+}
+
+
+def _sql_failure_summary(error: str, message: Any) -> str:
+    code = error.split(":", 1)[-1]
+    reason = f" {message}" if isinstance(message, str) and message else ""
+    hint = _SQL_HINTS.get(code, "Check the views and columns in the tool description.")
+    return (f"cinema_sql sql FAILED ({error}).{reason} {hint} Do NOT give up and do not answer with a generic failure: correct the statement ONCE, or decompose the question "
+            "(e.g. one query per condition on work_id or person_id, using ids from results already obtained, then intersect the ids in a last step) with different arguments. "
+            "A column the views do not have (e.g. an episode count) must be declared missing, not guessed.")
+
+
 def _failure(query: str, error: str, *, operation: str | None = None, calls: list[dict[str, Any]] | None = None, **details: Any) -> dict[str, Any]:
     result = {
         "query": query,
@@ -210,6 +235,8 @@ def _failure(query: str, error: str, *, operation: str | None = None, calls: lis
     }
     if error in {"db_missing", "policy_mismatch"}:  # the local tool cannot work at all: an online tool can still answer
         result[RESULT_FOLLOW_UP] = {"available": True, "reasons": [error], "summary": _summary(operation or "unknown", "error", error)}
+    elif error.startswith("rejected:") or error in SQL_RETRY_ERRORS:  # a free SQL statement failed: the planner gets the reason and may fix or split it ONCE
+        result[RESULT_FOLLOW_UP] = {"available": True, "reasons": [error], "summary": _sql_failure_summary(error, details.get("message"))}
     elif error == "invalid_request":  # the arguments broke a rule of the tool: the planner may correct them ONCE (the rule is in the summary) or go to an external tool
         rules = "; ".join(f"{e['field']}: {e.get('rule') or e['problem']}" for e in details.get("errors", []))
         result[RESULT_FOLLOW_UP] = {"available": True, "reasons": [error], "summary": f"cinema_sql refused the arguments ({rules}). Correct them once following the tool schema, or use the matching external tool; do not repeat the same arguments."}
@@ -269,6 +296,8 @@ class CinemaSqlTool:
             return _failure(request.query, "original_language_unavailable", operation=request.operation)
         if request.operation == "awards_ranking" and not self.original_language:  # same gate: the planner never sees the operation without the flag
             return _failure(request.query, "ranking_unavailable", operation=request.operation)
+        if (request.operation == "compare" or request.exclude_person is not None or request.titles is not None) and not self.original_language:
+            return _failure(request.query, "ranking_unavailable", operation=request.operation)
         if request.min_awards is not None and not self.original_language:
             return _failure(request.query, "ranking_unavailable", operation=request.operation)
         if request.rating is not None and not self.original_language:  # same gate as the original-language filter: the planner never sees the field without the flag
@@ -291,7 +320,7 @@ class CinemaSqlTool:
         except SqlRejected as exc:  # the rule that failed, never the SQL: the planner may fix it once
             return _failure(request.query, f"rejected:{exc.code}", operation=request.operation, calls=session.calls, message=str(exc))
         except CinemaSqlError as exc:
-            return _failure(request.query, exc.code, operation=request.operation, calls=session.calls)
+            return _failure(request.query, exc.code, operation=request.operation, calls=session.calls, **({"message": str(exc)} if exc.code in SQL_RETRY_ERRORS else {}))
         finally:
             session.close()
         if (request.operation == "compare" or request.exclude_person is not None or request.titles is not None) and not self.original_language:

@@ -38,7 +38,7 @@ def execute(guarded: GuardedConnection, query: ValidatedQuery) -> QueryResult:
     except sqlite3.OperationalError as exc:
         if "interrupt" in str(exc).lower():
             raise SqlTimeout(f"The query exceeded {limits.timeout_ms} ms.") from None
-        raise SqlExecutionFailed("The database refused the query.") from None
+        raise SqlExecutionFailed(diagnose(exc)) from None
     except sqlite3.DatabaseError:
         # Includes authorizer denials ("not authorized"): the engine's text is never shown.
         raise SqlExecutionFailed("The database refused the query.") from None
@@ -58,6 +58,17 @@ def execute(guarded: GuardedConnection, query: ValidatedQuery) -> QueryResult:
         rows.append(clipped)
     return QueryResult(columns, tuple(rows), truncated, reason, int((time.monotonic() - started) * 1000),
                        query.sql, query.params, query.views)
+
+
+def diagnose(exc: sqlite3.OperationalError) -> str:
+    """A clean reason for a refused statement, so the planner can correct it: only the engine messages that name something the
+    MODEL itself wrote (an unknown column, table or function, an ambiguous column) are passed on; anything else stays generic."""
+    text = " ".join(str(exc).split())
+    if text.lower().startswith(("no such column", "no such table", "no such function", "ambiguous column name")):
+        return f"The database refused the query: {text[:120]}. Use only the columns listed for each view (alias every table and qualify the columns)."
+    if "not authorized" in text.lower():
+        return "The database refused the query: it reads something outside the approved views."
+    return "The database refused the query."
 
 
 def _clip(value: Any, max_chars: int) -> Any:

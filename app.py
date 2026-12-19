@@ -181,6 +181,8 @@ CONFIG = {
             "ricerche per tentativi. Non chiedere chiarimenti se la conversazione identifica il "
             "film, se l'utente dà un titolo (anche ambiguo) o se chiede raccomandazioni o ricerche "
             "per trama, temi, emozioni o somiglianze; negli altri casi needs_clarification è false. "
+            "«Un/una [categoria]» («un regista italiano attivo tra il 1975 e il 1995», «un attore tedesco») NON è una richiesta ambigua: è una richiesta esplorativa, "
+            "quindi needs_clarification è false e si cerca nei dati un esempio o un elenco che rispetti i vincoli dati (paese, ruolo, anni) e si risponde con quello. "
             "1) tmdb_search è il punto di partenza per ogni richiesta informativa su un film o una "
             "serie identificati da un titolo o da riferimenti sufficienti a individuarli: domande "
             "generiche come 'parlami di Arrival' o 'dimmi qualcosa su Dune', di cosa parla, chi ha "
@@ -602,8 +604,6 @@ CONFIG = {
             "penalty_lambda": 0.5,       # cos(r, wanted) - lambda * max cos(r, trait to avoid)
             "max_genre_share": 0.08,     # an avoided genre that labels more of the catalogue than this is dropped (too wide a filter)
             "max_avoid_genres": 3,
-            "parser_model": "gpt-5.6-luna",
-            "parser_effort": None,
             "default_min_year": 1960,    # a description search skips older films (silent era...) unless the request is about them, names a year or a person
             "min_similarity": 0.30,      # candidates less similar than this to what is wanted are junk, not recommendations
             "parser_model": "gpt-5.6-luna",
@@ -659,7 +659,7 @@ CONFIG = {
     "cinema_db": {
         "enabled": True,
         "db_path": "cinema_db/data/cinema.v4.candidate6.sqlite3",
-        "max_queries_per_turn": 12,
+        "max_queries_per_turn": 24,  # was 12: a comparison of three works used 15 queries before the batch operation `compare` (about 9 now)
         "default_limit": 25,
     },
     # The TV-series collection (`wikipedia_series_it_v1`: series, seasons, episodes, TV movies; tool/rag/series/). Read only. ON by default since FASE 24:
@@ -675,10 +675,10 @@ CONFIG = {
         "k_final": 5,
         "pool": 50,
         "penalty_lambda": 0.5,
-        "rerank_enabled": True,
-        "rerank_model": "gpt-5.6-sol",
         "default_min_year": 1970,    # a description search skips older series unless the request is about them, names a year or a person
         "min_similarity": 0.30,      # candidates less similar than this to what is wanted are junk, not recommendations
+        "rerank_enabled": True,
+        "rerank_model": "gpt-5.6-sol",
         "rerank_pool": 40,
         "rerank_plot_chars": 1000,
         "plot_chars_to_answer": 1200,

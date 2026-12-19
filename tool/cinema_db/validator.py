@@ -103,8 +103,11 @@ def _check_statement(sql: str, n_params: int, policy: Policy) -> tuple[str, tupl
         qualified = qualify(
             root.copy(), schema=schema, dialect=DIALECT, validate_qualify_columns=True, expand_stars=True
         )
-    except SqlglotError:
-        raise reject("column_not_allowed", "A column or table is not part of the approved views.") from None
+    except SqlglotError as exc:
+        # Name only what the MODEL wrote (the column it asked for), so the statement can be corrected; the engine's text is never passed on.
+        named = re.search(r"(?:Column '([\w.\"]{1,80})' could not be resolved|Unknown column: ([\w.\"]{1,80}))", str(exc))
+        what = f"The column {named.group(1) or named.group(2)} does not exist in the approved views" if named else "A column or table is not part of the approved views"
+        raise reject("column_not_allowed", what + ". Use only the columns listed for each view.") from None
     except Exception:  # sqlglot internals: never let a parser bug turn into an execution
         raise reject("unsupported", "The statement could not be analysed.") from None
     limit = _bound_limit(qualified, limits.max_rows, limits.max_offset)

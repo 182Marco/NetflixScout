@@ -114,6 +114,14 @@ TOOLS = {
 }
 
 # Reason codes of a failed tool run or of a turn that went on with less than planned.
+def _reason_text(reasons: dict[str, str], reason: object) -> str:
+    """The wording of a reason; `rejected:<rule>` (a refused SQL statement) uses the wording of `rejected`."""
+    key = reason if isinstance(reason, str) else None
+    if key not in reasons and key and key.startswith("rejected:"):
+        key = "rejected"
+    return reasons.get(key, reasons["default"])
+
+
 REASONS = {
     "it": {
         "unsupported_request": "questa richiesta non si può cercare qui",
@@ -137,6 +145,8 @@ REASONS = {
         "series_not_in_index": "la serie non risulta nel catalogo",
         "no_match": "nessuna pagina corrisponde",
         "plan_rejected": "ricerca troppo pesante",
+        "execution_failed": "query SQL non eseguibile",
+        "rejected": "query SQL non valida",
         "default": "non è andata a buon fine",
     },
     "en": {
@@ -161,6 +171,8 @@ REASONS = {
         "series_not_in_index": "the series is not in the catalogue",
         "no_match": "no page matches",
         "plan_rejected": "lookup too heavy",
+        "execution_failed": "SQL query could not run",
+        "rejected": "invalid SQL query",
         "default": "it did not work",
     },
     "de": {
@@ -185,6 +197,8 @@ REASONS = {
         "series_not_in_index": "die Serie ist nicht im Katalog",
         "no_match": "keine Seite passt",
         "plan_rejected": "Abfrage zu aufwendig",
+        "execution_failed": "SQL-Abfrage nicht ausführbar",
+        "rejected": "ungültige SQL-Abfrage",
         "default": "es hat nicht geklappt",
     },
 }
@@ -296,7 +310,7 @@ class StoryBuilder:
         status = step.data.get("status")
         if status == OUTCOME_ERROR:
             reasons = _table(REASONS, self.language)
-            body = text["failed"].format(tool=short, reason=reasons.get(step.data.get("reason"), reasons["default"]))
+            body = text["failed"].format(tool=short, reason=_reason_text(reasons, step.data.get("reason")))
             level = "warn"
         elif status == OUTCOME_EMPTY:
             body, level = text["empty"].format(tool=short), "warn"
