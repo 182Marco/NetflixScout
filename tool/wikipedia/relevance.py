@@ -100,15 +100,37 @@ def _lead_has_phrase(page: PageHit, topic: str) -> bool:
     return bool(phrase) and f" {phrase} " in f" {normalize_text(page.extract)} "
 
 
+_GENERIC_TOPIC_WORDS = frozenset({"filmography", "filmografia", "list", "lista", "of", "films", "film", "movies", "works", "complete", "full"})
+_STOPWORDS = frozenset({"the", "and", "for", "con", "del", "della", "dei", "film", "filmography", "list", "una", "uno"})
+
+
+def _content_words(text: str) -> set[str]:
+    return {word for word in normalize_text(text).split() if len(word) > 2 and word not in _STOPWORDS}
+
+
 def plausible(request: WikipediaToolInput, page: PageHit) -> bool:
     """Whether a page whose title is not the one asked can still be about the subject, judging by its
-    lead (already fetched, free): the lead names the subject and, for a film with a given year, the year.
-    A page failing this is another thing that happens to share a word (a "Tokyo Anime Award" for "Tokyo!")."""
-    if not _lead_has_phrase(page, request.topic):
+    lead (already fetched, free). Permissive: the lead names the subject, or most of the subject's words are
+    in the title or the lead (a "List of films with the most Academy Awards" for a question on Oscars). For a
+    film with a given year the lead must also contain the year."""
+    topic_words = _content_words(strip_qualifier(request.topic)[0])
+    if _lead_has_phrase(page, request.topic):
+        if request.kind is Subject.film and request.year is not None:
+            return str(request.year) in page.extract
+        return True
+    # The title contains the whole subject ("Al Pacino filmography" for "Al Pacino"): a page about it.
+    phrase = _without_article(normalize_text(strip_qualifier(request.topic)[0]))
+    # The name without generic words ("Al Pacino filmography" -> "al pacino"), a name of two words at least,
+    # in the title or in the lead ("Al Pacino on stage and screen"): a page about the subject.
+    core = " ".join(word for word in phrase.split() if word not in _GENERIC_TOPIC_WORDS)
+    haystacks = (f" {normalize_text(page.title)} ", f" {normalize_text(page.extract[:600])} ")
+    if len(core.split()) >= 2 and any(f" {core} " in text for text in haystacks):
+        return True
+    # One word is too little to tell a related page from one that shares the word ("Tokyo Anime Award").
+    if len(topic_words) < 2:
         return False
-    if request.kind is Subject.film and request.year is not None:
-        return str(request.year) in page.extract
-    return True
+    seen = _content_words(f"{page.title} {page.extract[:600]}")
+    return len(topic_words & seen) * 10 >= len(topic_words) * 6
 
 
 def screen_pages(request: WikipediaToolInput, pages: list[PageHit]) -> tuple[list[Screened], dict[str, int]]:

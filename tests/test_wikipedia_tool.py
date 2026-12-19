@@ -340,7 +340,7 @@ def test_an_empty_english_search_does_not_try_italian_by_itself() -> None:
 
     result = run_tool(tool, **{TOOL_PARAM_TURN_LANGUAGE: "it"})
 
-    assert transport.languages == ["en"]  # one request, not two
+    assert transport.languages == ["en", "en"]  # exact phrase, then without quotes: never the other edition
     assert result["outcome"] == {"status": "empty", "reason": None}
     follow_up = result[RESULT_FOLLOW_UP]
     assert follow_up["available"] and follow_up["reasons"] == ["empty"]
@@ -486,7 +486,7 @@ def test_unrelated_pages_are_never_opened_or_given_as_sources() -> None:
 
     result = run_tool(tool, topic="Tokyo!", kind="film", year=2008, depth="sections")
 
-    assert len(transport.calls) == 1  # the search only: no article was downloaded
+    assert len(transport.calls) == 2  # the two searches only (exact, unquoted): no article was downloaded
     assert result["outcome"] == {"status": "empty", "reason": None} and _meta(result)["pages"] == []
     assert _meta(result)["not_relevant"] == 2 and "candidates" not in _meta(result)
     assert result[RESULT_FOLLOW_UP]["reasons"] == ["empty"]

@@ -200,4 +200,5 @@ def test_for_a_person_the_year_does_not_matter_but_the_lead_must_name_the_subjec
 
     kept, dropped = screen_pages(request, pages)
 
-    assert [row.page.title for row in kept] == ["Oldboy (2003 film)"] and dropped == {"not_relevant": 1}
+    # a title that contains the whole name ("... filmography") is a page about the person: kept to verify
+    assert [row.page.title for row in kept] == ["Oldboy (2003 film)", "Park Chan-wook filmography"] and dropped == {}

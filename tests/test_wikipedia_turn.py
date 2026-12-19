@@ -244,8 +244,8 @@ def test_english_is_searched_first_and_italian_only_when_the_planner_asks_for_it
     events = _events(bot)
 
     first, second = _steps(events)
-    assert transport.languages == ["en", "it"]  # one request each, in this order
-    assert bases(first["calls"]) == ["https://en.wikipedia.org/w/api.php"] and first["pages"] == []
+    assert transport.languages == ["en", "en", "it"]  # english exact + unquoted, then italian
+    assert bases(first["calls"]) == ["https://en.wikipedia.org/w/api.php"] * 2 and first["pages"] == []
     assert first["searches"][0]["language"] == "en"
     assert bases(second["calls"]) == ["https://it.wikipedia.org/w/api.php"]
     (shown,) = second["pages"]

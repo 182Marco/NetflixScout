@@ -158,6 +158,10 @@ class _Run:
         """
         if not self._search(language, self.request):
             return False
+        # Nothing came out of the exact phrase: the same words without quotes, once (with room to open the page).
+        if not self.kept and self.state.http_left(self.session.max_calls) >= 2:
+            if not self._search(language, self.request, exact=False):
+                return False
         base = qualifier_free_topic(self.request.topic)
         if base is None or any(row.verification == "confirmed" for row in self.kept):
             return True
@@ -178,18 +182,20 @@ class _Run:
         self.dropped = first_dropped if not extra else self.dropped
         return True
 
-    def _search(self, language: str, asked: WikipediaToolInput, *, retry: bool = False) -> bool:
+    def _search(self, language: str, asked: WikipediaToolInput, *, retry: bool = False, exact: bool = True) -> bool:
         """One search request for `asked`; the pages found are screened against the original request."""
         row: dict[str, Any] = {
-            "language": language, "q": search_term(asked), "result": None, "error": None,
+            "language": language, "q": search_term(asked, exact=exact), "result": None, "error": None,
             "returned": 0, "kept": 0, "filtered_out": {},
         }
         if retry:
             row["retry"] = "without_qualifier"
+        if not exact:
+            row["retry"] = "without_quotes"
         self.searches.append(row)
         self.state.languages_tried.add(language)
         try:
-            payload = get_json(self.session, language, lookup_params(asked, max_results=self.config.max_results))
+            payload = get_json(self.session, language, lookup_params(asked, max_results=self.config.max_results, exact=exact))
         except WikipediaError as exc:
             row["result"], row["error"], self.error = "error", exc.code, exc.code
             return False

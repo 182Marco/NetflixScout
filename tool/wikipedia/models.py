@@ -47,6 +47,7 @@ def normalize_text(text: Any) -> str:
 # "Kwaidan (1964)": a year in parentheses at the end of the topic names the year, not a qualifier of the title.
 _TOPIC_YEAR = re.compile(r"^(?P<name>.*\S)\s*\((?P<year>1[89]\d{2}|20\d{2})\)\s*$")
 MIN_YEAR, MAX_YEAR = 1888, 2100
+_QUERY_YEAR = re.compile(r"(?<!\d)(1[89]\d{2}|20\d{2})(?!\d)")
 
 
 def _clean(value: Any) -> Any:
@@ -125,6 +126,11 @@ class WikipediaToolInput(BaseModel):
             self.topic = match["name"].strip()
             if self.year is None:
                 self.year = int(match["year"])
+        if self.year is None and self.kind is Subject.film:
+            # A year the user wrote in the question is a known year: the page is chosen with it.
+            years = {int(y) for y in _QUERY_YEAR.findall(self.query) if MIN_YEAR <= int(y) <= MAX_YEAR}
+            if len(years) == 1:
+                self.year = years.pop()
         return self
 
     @field_validator("topic", "page", mode="before")

@@ -74,7 +74,7 @@ def test_a_novel_is_not_confused_with_a_film_of_the_same_name() -> None:
     tool, transport = _tool(found)
     result = _run(tool, topic="Solaris (novel)", kind="topic")
 
-    assert len(_phrases(transport)) == 2
+    assert len(_phrases(transport)) == 3  # quoted, without qualifier, then without quotes
     assert not [c for c in transport.calls if "titles" in c[1]]  # nothing was downloaded
     assert _meta(result)["pages"] == []
     assert [c["title"] for c in _meta(result)["candidates"]] == ["Solaris (1972 film)"]
@@ -92,13 +92,14 @@ def test_a_confirmed_first_search_is_not_repeated() -> None:
 def test_a_year_in_parentheses_is_no_qualifier_and_triggers_no_retry() -> None:
     tool, transport = _tool({})
     _run(tool, topic="Kwaidan (1964)", kind="film")
-    assert len(_phrases(transport)) == 1
+    # no qualifier retry; only the unquoted retry after an empty search
+    assert _phrases(transport) == ['"Kwaidan" film 1964', "Kwaidan film 1964"]
 
 
 def test_a_topic_without_qualifier_is_searched_once() -> None:
     tool, transport = _tool({})
     result = _run(tool, topic="Il sorpasso", kind="film")
-    assert len(_phrases(transport)) == 1 and result["outcome"]["status"] == "empty"
+    assert len(_phrases(transport)) == 2 and result["outcome"]["status"] == "empty"  # exact, then unquoted
 
 
 def test_the_retry_costs_a_call_of_the_turn_budget() -> None:

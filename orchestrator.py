@@ -12,6 +12,7 @@ from openai import OpenAI
 from answer_stream import AnswerFieldStream
 from result_sets import BLOCKED_BY_SCOPE, exclude_payload, shown_block, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
 
+from wikipedia_identity import WIKIPEDIA_TOOL, with_known_identity
 from turn import (
     OUTCOME_EMPTY,
     OUTCOME_OK,
@@ -21,8 +22,8 @@ from turn import (
     STEP_QUERY_REWRITE,
     STEP_TOOL_OUTCOME,
     STEP_TOOL_SELECTION,
-    TOOL_PARAM_RESTRICT_TO,
     TOOL_PARAM_EXCLUDE,
+    TOOL_PARAM_RESTRICT_TO,
     TOOL_PARAM_SEEDS,
     TOOL_PARAM_TURN_ID,
     NullObserver,
@@ -1097,8 +1098,8 @@ class LLMOrchestrator:
         seed_kind = scope_source.kind if scope_source and seeds else ""
         if seeds:
             scope_text = seed_block(scope, seeds)
-        conflicts: list[dict[str, str]] = list(plan.conflicts)
         shown_kinds: set[str] = set()      # kinds of earlier lists a new search left out (see `TOOL_PARAM_EXCLUDE`)
+        conflicts: list[dict[str, str]] = list(plan.conflicts)
         standalone_query = plan.standalone_query
         self._emit(
             observer,
@@ -1193,6 +1194,10 @@ class LLMOrchestrator:
                 if verdict.changed:
                     fallbacks.append(FALLBACK_PARTLY_BLOCKED_BY_SETTING)
                     current = _Plan(current.tool, verdict.arguments, current.standalone_query, current.more_steps, current.parts)
+            if current.tool == WIKIPEDIA_TOOL:
+                known = with_known_identity(current.arguments, calls)
+                if known is not current.arguments:
+                    current = _Plan(current.tool, known, current.standalone_query, current.more_steps, current.parts)
             self._emit(
                 observer,
                 TraceStep(
@@ -1206,14 +1211,14 @@ class LLMOrchestrator:
                 ),
             )
             started = time.monotonic()
+            shown = exclude_payload(result_sets or [], RESTRICTABLE_TOOLS[current.tool]) if allowed is None and current.tool in RESTRICTABLE_TOOLS else {}
+            if shown:
+                shown_kinds.add(RESTRICTABLE_TOOLS[current.tool])
             tool_result = self.tools[current.tool].run(
                 query=standalone_query,
                 params={**(tool_overrides or {}), TOOL_PARAM_TURN_ID: turn_id, **{k: v for k, v in current.arguments.items() if k not in (TOOL_PARAM_RESTRICT_TO, TOOL_PARAM_SEEDS, TOOL_PARAM_EXCLUDE)},
                         # only the code confines a search to a list: a value written by the planner is dropped
                         **({TOOL_PARAM_RESTRICT_TO: restrict_payload(allowed)} if allowed is not None and current.tool in RESTRICTABLE_TOOLS else {}),
-            shown = exclude_payload(result_sets or [], RESTRICTABLE_TOOLS[current.tool]) if allowed is None and current.tool in RESTRICTABLE_TOOLS else {}
-            if shown:
-                shown_kinds.add(RESTRICTABLE_TOOLS[current.tool])
                         **({TOOL_PARAM_SEEDS: seed_payload(seeds)} if seeds and RESTRICTABLE_TOOLS.get(current.tool) == seed_kind else {}),
                         # a NEW search never repeats what the user was already shown (not under strict_subset, which is about that very list)
                         **({TOOL_PARAM_EXCLUDE: shown} if shown else {})},

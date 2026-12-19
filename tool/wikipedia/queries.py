@@ -26,9 +26,16 @@ def phrase(text: str) -> str | None:
     return f'"{cleaned}"' if cleaned else None
 
 
-def search_term(request: WikipediaToolInput) -> str | None:
-    """The topic as a phrase; a film also gets the word `film` and its year as context words."""
-    term = phrase(request.topic)
+def loose_phrase(text: str) -> str | None:
+    """The same words without quotes (no exact-phrase match): the second try when the quoted one found nothing."""
+    quoted = phrase(text)
+    return quoted.strip('"') if quoted else None
+
+
+def search_term(request: WikipediaToolInput, *, exact: bool = True) -> str | None:
+    """The topic as a phrase (or, with `exact=False`, as plain words); a film also gets the word `film`
+    and its year as context words."""
+    term = phrase(request.topic) if exact else loose_phrase(request.topic)
     if term is None:
         return None
     if request.kind is Subject.film:
@@ -42,12 +49,12 @@ def _base() -> dict[str, str]:
     return {"action": "query", "format": "json", "formatversion": "2", "maxlag": str(MAXLAG_SECONDS)}
 
 
-def lookup_params(request: WikipediaToolInput, *, max_results: int) -> dict[str, str]:
+def lookup_params(request: WikipediaToolInput, *, max_results: int, exact: bool = True) -> dict[str, str]:
     """Search plus the lead of every result, the disambiguation flag and the edit time."""
     return {
         **_base(),
         "generator": "search",
-        "gsrsearch": search_term(request) or "",
+        "gsrsearch": search_term(request, exact=exact) or "",
         # More than will be shown: the pages dropped as unrelated must not take the places of the others.
         "gsrlimit": str(min(max_results * SEARCH_FETCH_FACTOR, SEARCH_FETCH_MAX)),
         "gsrnamespace": "0",
