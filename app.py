@@ -604,6 +604,8 @@ CONFIG = {
             "max_avoid_genres": 3,
             "parser_model": "gpt-5.6-luna",
             "parser_effort": None,
+            "default_min_year": 1960,    # a description search skips older films (silent era...) unless the request is about them, names a year or a person
+            "min_similarity": 0.30,      # candidates less similar than this to what is wanted are junk, not recommendations
             # LLM reorder of the best candidates. gpt-5.6-sol without reasoning, 40 candidates, up to 1500 characters of plot: 3.0 s and 2.5% violations,
             # against 6-10 s and 3.6% for gpt-5.6-luna with default reasoning (pipelines/wikipedia_films/eval/results/OPTIMIZATION_REPORT.md)
             "rerank": {"enabled": True, "pool": 40, "plot_chars": 1500, "model": "gpt-5.6-sol", "effort": "none", "top": None},
@@ -673,6 +675,8 @@ CONFIG = {
         "penalty_lambda": 0.5,
         "rerank_enabled": True,
         "rerank_model": "gpt-5.6-sol",
+        "default_min_year": 1970,    # a description search skips older series unless the request is about them, names a year or a person
+        "min_similarity": 0.30,      # candidates less similar than this to what is wanted are junk, not recommendations
         "rerank_pool": 40,
         "rerank_plot_chars": 1000,
         "plot_chars_to_answer": 1200,

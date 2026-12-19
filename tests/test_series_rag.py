@@ -56,7 +56,8 @@ def index():
 
 
 def cfg(**kw) -> SeriesRagConfig:
-    return SeriesRagConfig.model_validate({**CONFIG["series_rag"], "enabled": True, **kw})
+    # the toy vectors of these tests are far from every query: the default quality floors are switched off here and tested on their own
+    return SeriesRagConfig.model_validate({**CONFIG["series_rag"], "enabled": True, "default_min_year": None, "min_similarity": 0.0, **kw})
 
 
 def make_tool(index, signals=None, *, reorder=None, parse_error=False, embed_error=False):

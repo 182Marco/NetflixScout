@@ -29,6 +29,10 @@ class Signals(BaseModel):
     year_from: int | None = None
     year_to: int | None = None
     countries: list[str] = Field(default_factory=list, description="requested production countries, in ITALIAN")
+    avoid_countries: list[str] = Field(default_factory=list, description="production countries the user does NOT want ('non americano' -> 'Stati Uniti'), in ITALIAN as Wikipedia names them; "
+                                                                         "a hard filter, never part of the positive sentence")
+    historical_ok: bool = Field(default=False, description="true ONLY if the user explicitly wants old, classic, silent or period films, or names an era or a year range; "
+                                                           "otherwise false (the search then skips the oldest films by default)")
     directors: list[str] = Field(default_factory=list)
     actors: list[str] = Field(default_factory=list)
     rare_terms: list[str] = Field(default_factory=list, description="concrete words that must appear in the plot (a character name, place, object); [] for thematic requests")

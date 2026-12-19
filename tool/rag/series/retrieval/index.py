@@ -10,7 +10,7 @@ from qdrant_client import QdrantClient, models
 from .constants import COLLECTION, SUBTYPES, URL
 from .countries import country_variants
 from .signals import SeriesSignals
-from .text import norm, unit
+from .text import base_title_norm, norm, unit
 
 
 def restriction_filter(restrict: dict) -> models.Filter:
@@ -25,7 +25,7 @@ def restriction_filter(restrict: dict) -> models.Filter:
 def in_restriction(item: "Item", restrict: dict) -> bool:
     if item.imdb_id and item.imdb_id in {str(i) for i in restrict.get("imdb_ids") or []}:
         return True
-    mine = {norm(item.title), norm(item.series_title or "")} - {""}
+    mine = {norm(item.title), norm(item.series_title or ""), base_title_norm(item.title), norm(item.original_title or "")} - {""}
     return any(mine & ({norm(t.get("title") or ""), norm(t.get("original_title") or "")} - {""}) for t in restrict.get("titles") or [])
 
 
@@ -51,6 +51,7 @@ class Item:
     text_kind: str | None = None
     score: float = 0.0
     vector: np.ndarray | None = field(default=None, repr=False)
+    original_title: str | None = None
     imdb_id: str | None = None  # only a reliable, well-formed IMDb id (series and TV films); the planner may hand it to cinema_sql
 
     def label(self) -> str:
@@ -70,6 +71,7 @@ def item_from_point(pt) -> Item:
                 list(p.get("country") or []), list(p.get("genres") or []), list(p.get("flags") or []),
                 bool(p.get("default_search_eligible", True)), p.get("ids_reliable"), p.get("text_kind"),
                 float(getattr(pt, "score", 0) or 0), vec)
+    item.original_title = p.get("original_title")
     if p.get("ids_reliable") is not False and re.fullmatch(r"tt\d{7,9}", imdb):
         item.imdb_id = imdb
     return item
@@ -131,7 +133,8 @@ class SeriesIndex:
         got = self.lookup(models.Filter(must=[_eq("record_id", item.series_id)]), limit=1)
         return got[0] if got else None
 
-    def positive_filter(self, sg: SeriesSignals, *, series_ids: list[str] | None = None, restrict: dict | None = None) -> models.Filter:
+    def positive_filter(self, sg: SeriesSignals, *, series_ids: list[str] | None = None, restrict: dict | None = None, min_year: int | None = None) -> models.Filter:
+        """`min_year` is the caller's default floor (oldest series skipped unless the request says otherwise); an explicit `year_from` wins over it."""
         must: list = [_eq("entity_type", sg.level)]
         if restrict:
             must.append(restriction_filter(restrict))
@@ -146,8 +149,9 @@ class SeriesIndex:
         subs = [s for s in sg.subtypes if s in SUBTYPES]
         if subs and sg.level == "series":
             must.append(models.FieldCondition(key="subtype", match=models.MatchAny(any=subs)))
-        if (sg.year_from is not None or sg.year_to is not None) and sg.level in ("series", "tv_movie"):
-            must.append(models.FieldCondition(key="year", range=models.Range(gte=sg.year_from, lte=sg.year_to)))
+        year_from = sg.year_from if sg.year_from is not None else min_year
+        if (year_from is not None or sg.year_to is not None) and sg.level in ("series", "tv_movie"):
+            must.append(models.FieldCondition(key="year", range=models.Range(gte=year_from, lte=sg.year_to)))
         if sg.countries and sg.level in ("series", "tv_movie"):
             must.append(models.FieldCondition(key="country", match=models.MatchAny(any=country_variants(list(sg.countries)))))
         for name in sg.cast_names:
@@ -157,4 +161,5 @@ class SeriesIndex:
                                               models.FieldCondition(key="director", match=models.MatchText(text=name))]))
         for term in sg.rare_terms:
             must.append(models.FieldCondition(key="plot_text", match=models.MatchText(text=term)))
-        return models.Filter(must=must)
+        must_not = [models.FieldCondition(key="country", match=models.MatchAny(any=country_variants(list(sg.avoid_countries))))] if sg.avoid_countries and sg.level in ("series", "tv_movie") else []
+        return models.Filter(must=must, must_not=must_not or None)

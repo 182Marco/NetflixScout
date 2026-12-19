@@ -10,7 +10,7 @@ from typing import Any, Callable, Iterable, Mapping, Protocol, Sequence, runtime
 from openai import OpenAI
 
 from answer_stream import AnswerFieldStream
-from result_sets import BLOCKED_BY_SCOPE, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
+from result_sets import BLOCKED_BY_SCOPE, exclude_payload, shown_block, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
 
 from turn import (
     OUTCOME_EMPTY,
@@ -22,6 +22,7 @@ from turn import (
     STEP_TOOL_OUTCOME,
     STEP_TOOL_SELECTION,
     TOOL_PARAM_RESTRICT_TO,
+    TOOL_PARAM_EXCLUDE,
     TOOL_PARAM_SEEDS,
     TOOL_PARAM_TURN_ID,
     NullObserver,
@@ -1097,6 +1098,7 @@ class LLMOrchestrator:
         if seeds:
             scope_text = seed_block(scope, seeds)
         conflicts: list[dict[str, str]] = list(plan.conflicts)
+        shown_kinds: set[str] = set()      # kinds of earlier lists a new search left out (see `TOOL_PARAM_EXCLUDE`)
         standalone_query = plan.standalone_query
         self._emit(
             observer,
@@ -1206,10 +1208,15 @@ class LLMOrchestrator:
             started = time.monotonic()
             tool_result = self.tools[current.tool].run(
                 query=standalone_query,
-                params={**(tool_overrides or {}), TOOL_PARAM_TURN_ID: turn_id, **{k: v for k, v in current.arguments.items() if k not in (TOOL_PARAM_RESTRICT_TO, TOOL_PARAM_SEEDS)},
+                params={**(tool_overrides or {}), TOOL_PARAM_TURN_ID: turn_id, **{k: v for k, v in current.arguments.items() if k not in (TOOL_PARAM_RESTRICT_TO, TOOL_PARAM_SEEDS, TOOL_PARAM_EXCLUDE)},
                         # only the code confines a search to a list: a value written by the planner is dropped
                         **({TOOL_PARAM_RESTRICT_TO: restrict_payload(allowed)} if allowed is not None and current.tool in RESTRICTABLE_TOOLS else {}),
-                        **({TOOL_PARAM_SEEDS: seed_payload(seeds)} if seeds and RESTRICTABLE_TOOLS.get(current.tool) == seed_kind else {})},
+            shown = exclude_payload(result_sets or [], RESTRICTABLE_TOOLS[current.tool]) if allowed is None and current.tool in RESTRICTABLE_TOOLS else {}
+            if shown:
+                shown_kinds.add(RESTRICTABLE_TOOLS[current.tool])
+                        **({TOOL_PARAM_SEEDS: seed_payload(seeds)} if seeds and RESTRICTABLE_TOOLS.get(current.tool) == seed_kind else {}),
+                        # a NEW search never repeats what the user was already shown (not under strict_subset, which is about that very list)
+                        **({TOOL_PARAM_EXCLUDE: shown} if shown else {})},
                 conversation_history=conversation_history,
             )
             tool_result = self._enrich(current.tool, {**tool_result, "turn_id": turn_id})
@@ -1287,7 +1294,7 @@ class LLMOrchestrator:
             tool_results=results if len(results) > 1 else None,
             conversation_history=conversation_history,
             unexecuted=unexecuted,
-            scope_text=scope_text,
+            scope_text="\n".join(t for t in (scope_text, shown_block(result_sets or [], shown_kinds)) if t),
             failures=answer_failures,
             final_output=final_output,
             lists_out=final_lists,

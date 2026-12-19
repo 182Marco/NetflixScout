@@ -23,11 +23,20 @@ Negative part (be exact, and never wider than the user's words):
 - avoid_descriptions_it / avoid_descriptions_en: every narrative trait, element or subgenre to avoid, each described POSITIVELY as what the
   unwanted film shows ("possessioni demoniache, esorcismi e fenomeni soprannaturali"; "serial killer che uccide in serie"; "viaggi nel tempo e paradossi temporali").
   One item per excluded thing; same order in both languages. Never negate. A vague dislike stays a description, never a genre filter.
+- "zero X", "niente X", "no X", "evita X", "basta X", "X no grazie" are exclusions exactly like "senza X": "zero horror splatter" -> avoid_descriptions ("violenza grafica, smembramenti e gore")
+  and avoid_genres_it ["splatter"]; the unwanted trait never goes into positive_it.
 - A "non X" / "senza X" where X is a setting, period, subgenre or trait ("non fantasy medievale", "senza ambientazioni innevate") ALWAYS yields an avoid_descriptions entry
   (what that unwanted film shows), even when X also appears in avoid_genres_it.
 - avoid_genres_it: only when the exclusion is a film genre or subgenre named as such ("non zombie movie", "non splatter", "non commedie romantiche"), as named
   by Italian Wikipedia. Never a broad genre that is also wanted. keep_genres_it: the genres wanted.
 - Do not put in avoid_* anything the user wants.
+
+Hard constraints NEVER go into positive_it/positive_en and never into avoid_descriptions: they become filters.
+- "non troppo vecchi", "recenti", "moderni", "niente film d'epoca" -> year_from (1990 for "non troppo vecchi/moderni", 2010 for "recenti"); "dagli anni 2000" -> year_from 2000.
+- "non americano", "non statunitense", "senza film USA" -> avoid_countries ["Stati Uniti"] (Italian country names as Wikipedia writes them); "europei" -> countries.
+- "escludi le serie TV", "solo film" -> avoid_formats ["series"]; "niente cortometraggi" -> ["short"]; "niente animazione" -> ["animated"].
+- historical_ok=true only when the user wants old/classic/silent films or names an era; otherwise false.
+- A cited reference may be a TV series ("tipo Dark o Severance"): put it in like_titles anyway (title, original title, summary), so it steers the search and is never returned.
 
 Filters: year_from/year_to, countries (Italian), directors, actors only when explicit. rare_terms: concrete words that must occur in the plot (a character name,
 a place, an object); empty for thematic requests.

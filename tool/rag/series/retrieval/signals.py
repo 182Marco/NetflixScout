@@ -22,6 +22,8 @@ class SeriesSignals(BaseModel):
     year_from: int | None = None
     year_to: int | None = None
     countries: list[str] = Field(default_factory=list, description="production countries in ITALIAN, only if explicit")
+    avoid_countries: list[str] = Field(default_factory=list, description="production countries the user does NOT want ('non americana' -> 'Stati Uniti'), in ITALIAN; a hard filter, never part of the positive sentence")
+    historical_ok: bool = Field(default=False, description="true ONLY if the user explicitly wants old or classic series, or names an era or a year range; otherwise false")
     cast_names: list[str] = Field(default_factory=list, description="actors/voice actors named by the user")
     creator_names: list[str] = Field(default_factory=list, description="creators/directors named by the user")
     rare_terms: list[str] = Field(default_factory=list, description="single ITALIAN words of the plot that the user states verbatim: a character name, a place, an object. Never a phrase, never a theme, never translated; [] for thematic requests")
@@ -41,8 +43,12 @@ The user writes in any language; write the Italian fields in Italian. Fill the s
   for a cited reference series describe its themes, not "simile a X".
 - series_title: when the request is about a NAMED series (or TV movie): either to look it up itself ("parlami di Lost", "dov'è la pagina di X") or to look inside it (its episodes, a season).
   A request like "serie come Dark" has like_titles=["Dark"], not series_title.
+- "zero X", "niente X", "no X", "evita X", "senza X", "non X" (X a trait, setting or subgenre) are exclusions: write X positively in avoid_descriptions_it ("zero horror splatter" -> "violenza grafica, smembramenti e gore").
 - avoid_descriptions_it: traits to avoid, written positively (what the unwanted series shows). avoid_titles: series to leave out.
 - level "episode" also when the user asks which episodes a season has (with list_children=true, season_number if given); level "season" only for the season as a whole (its premise, its plot).
+- Hard constraints NEVER go into positive_it/positive_en or avoid_descriptions_it: "non troppo vecchie", "recenti" -> year_from (1990 / 2010); "non americana" ->
+  avoid_countries ["Stati Uniti"]; "europee" -> countries. historical_ok=true only for old/classic series or a named era; otherwise false.
+- Cited references ("tipo Dark o Severance", "simile a X", "stile di X", "atmosfere di X") go in like_titles with the title as the user wrote it, even inside a request that also asks for films.
 - year/countries/cast_names/creator_names/subtypes only when explicit. rare_terms: ONLY single Italian words that the user states verbatim and that must appear in the plot (a character name, a place, an object); never a phrase, never a theme, never a translation; empty for thematic requests (most requests).
 - contradictory=true only if two demands cannot both be met by any series.
 Return JSON only."""

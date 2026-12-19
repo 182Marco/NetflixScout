@@ -32,7 +32,8 @@ def settings_from(config: dict) -> Settings:
     fi = config.get("film_index") or {}
     rr = fi.get("rerank") or {}
     pool = max(10, min(int(fi.get("pool", MAX_POOL)), MAX_POOL))          # K-wide hard cap: never more than 50 candidates
-    return Settings(pool=pool, penalty_lambda=float(fi.get("penalty_lambda", 0.5)),
+    floor = fi.get("default_min_year", 1960)
+    return Settings(pool=pool, default_min_year=int(floor) if floor else None, min_similarity=float(fi.get("min_similarity", 0.30)), penalty_lambda=float(fi.get("penalty_lambda", 0.5)),
                     max_genre_share=float(fi.get("max_genre_share", 0.08)), max_avoid_genres=int(fi.get("max_avoid_genres", 3)),
                     rerank_pool=min(int(rr.get("pool", 40)), pool))
 
@@ -61,12 +62,12 @@ def query_signals(s) -> QuerySignals:
         like_titles=[ReferenceTitle(title=t.title_original or t.title_it, year=t.year) for t in s.like_titles],
         avoid_titles=[ReferenceTitle(title=t.title_original or t.title_it, year=t.year) for t in s.avoid_titles],
         genres=list(s.keep_genres_it), excluded_genres=list(s.avoid_genres_it),
-        filters={k: v for k, v in (("year_from", s.year_from), ("year_to", s.year_to), ("countries", list(s.countries)), ("directors", list(s.directors)),
+        filters={k: v for k, v in (("year_from", s.year_from), ("year_to", s.year_to), ("countries", list(s.countries)), ("avoid_countries", list(s.avoid_countries)), ("directors", list(s.directors)),
                                    ("actors", list(s.actors)), ("rare_terms", list(s.rare_terms))) if v not in (None, [])})
 
 
 def run_film_index(*, config: dict, query: str, query_hint: str | None = None, restrict: dict | None = None,
-                   seeds: list[dict] | None = None) -> RagResult:
+                   seeds: list[dict] | None = None, exclude: dict | None = None) -> RagResult:
     fi = config.get("film_index") or {}
     index = index_for(config)
     if index.count() == 0:
@@ -96,14 +97,14 @@ def run_film_index(*, config: dict, query: str, query_hint: str | None = None, r
     rr = fi.get("rerank") or {}
     reorder = make_reorder(rr) if rr.get("enabled", True) else None
     settings = settings_from(config)
-    out = search(index, embed, signals, query, k=k, settings=settings, reorder=reorder, restrict=restrict or None)
+    out = search(index, embed, signals, query, k=k, settings=settings, reorder=reorder, restrict=restrict or None, exclude=exclude or None)
     if not restrict and len(out.films) < k:
         # Hard filters the parser inferred (plot words, countries) may leave fewer films than asked: retry once per step with fewer of them. Actors, directors and years stay: the user stated them.
         for dropped in (("rare_terms",), ("rare_terms", "countries")):
             relaxed = signals.model_copy(update={name: [] for name in dropped if getattr(signals, name)})
             if relaxed == signals:
                 continue
-            retry = search(index, embed, relaxed, query, k=k, settings=settings, reorder=reorder)
+            retry = search(index, embed, relaxed, query, k=k, settings=settings, reorder=reorder, exclude=exclude or None)
             if len(retry.films) > len(out.films):
                 notes["filters_relaxed"] = [name for name in dropped if getattr(signals, name)]
                 out, signals = retry, relaxed
@@ -113,6 +114,7 @@ def run_film_index(*, config: dict, query: str, query_hint: str | None = None, r
         notes["restricted_to_set"] = len(restrict.get("imdb_ids") or []) or len(restrict.get("titles") or [])
         if not out.films:
             notes["no_match_in_the_restriction"] = True
+    notes.update(out.notes)
     if out.engine == "penalty_after_error":
         notes["reorder_failed"] = True
     if out.context.dropped_genre_terms:

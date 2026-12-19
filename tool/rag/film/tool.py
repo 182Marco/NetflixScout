@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from turn import OUTCOME_EMPTY, OUTCOME_ERROR, OUTCOME_OK, TOOL_PARAM_RESTRICT_TO, TOOL_PARAM_SEEDS, TOOL_PARAM_TURN_ID, tool_outcome
+from turn import OUTCOME_EMPTY, OUTCOME_ERROR, OUTCOME_OK, TOOL_PARAM_EXCLUDE, TOOL_PARAM_RESTRICT_TO, TOOL_PARAM_SEEDS, TOOL_PARAM_TURN_ID, tool_outcome
 
 from .models import FilmIndexToolInput
 from .params import resolve_retrieval
@@ -47,9 +47,11 @@ class RagTool:
         arguments.pop(TOOL_PARAM_TURN_ID, None)
         restrict = arguments.pop(TOOL_PARAM_RESTRICT_TO, None)  # set by the orchestrator under a strict_subset scope
         seeds = arguments.pop(TOOL_PARAM_SEEDS, None)  # ... under a seed_expansion scope
+        exclude = arguments.pop(TOOL_PARAM_EXCLUDE, None)  # the works the user was already shown: never recommended again
         try:
             result = run_film_index(config={**self.config, "retrieval": retrieval}, query=payload.query, query_hint=hint, **({"restrict": restrict} if isinstance(restrict, dict) and restrict else {}),
-                                     **({"seeds": seeds} if isinstance(seeds, list) and seeds else {}))
+                                     **({"seeds": seeds} if isinstance(seeds, list) and seeds else {}),
+                                     **({"exclude": exclude} if isinstance(exclude, dict) and exclude else {}))
         except Exception as exc:  # noqa: BLE001  (Qdrant down or restarted, collection missing: an error the answer can state, the turn goes on)
             # Nothing was ranked: no chunks, no trace, an `error` outcome the story and the answer can state.
             return {

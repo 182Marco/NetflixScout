@@ -24,6 +24,8 @@ class Settings:
     max_genre_share: float = 0.08
     max_avoid_genres: int = 3
     rerank_pool: int = 40
+    default_min_year: int | None = 1960     # the oldest films (silent era, 1907-1926 and so on) are skipped unless the request is about them; None = no floor
+    min_similarity: float = 0.30            # candidates less similar than this to what is wanted are junk, not recommendations; 0 = no floor
 
 
 @dataclass
@@ -46,6 +48,7 @@ class Output:
     reordered: list[Film]               # the candidates the LLM reordered (empty without reorder)
     context: Context
     engine: str
+    notes: dict = field(default_factory=dict)     # what the default quality floors removed
 
 
 def build_context(index: FilmIndex, embed: Embed, s: Signals, settings: Settings) -> Context:
@@ -130,27 +133,47 @@ def penalised(pool: list[Film], ctx: Context, lam: float) -> list[Film]:
     return out
 
 
+def default_floor_applies(sg: Signals, restrict: dict | None) -> bool:
+    """The default quality floors (oldest films, junk similarity) apply when the user did not ask for something that makes them wrong: old films, a year or a
+    person (a director's or an actor's career spans eras), or a confined list."""
+    return not (restrict or sg.historical_ok or sg.year_from is not None or sg.year_to is not None or sg.directors or sg.actors or sg.rare_terms)
+
+
 def search(index: FilmIndex, embed: Embed, signals: Signals, request: str, *, k: int, settings: Settings,
-           reorder: Reorder | None = None, restrict: dict | None = None) -> Output:
+           reorder: Reorder | None = None, restrict: dict | None = None, exclude: dict | None = None) -> Output:
+    """`exclude` = works the user was already shown (set by the orchestrator, same shape as `restrict`): never returned again."""
     ctx = build_context(index, embed, signals, settings)
-    raw = index.search(ctx.P, limit=settings.pool, flt=index.positive_filter(signals, restrict) if restrict else index.positive_filter(signals))
+    floors = default_floor_applies(signals, restrict)
+    flt = index.positive_filter(signals, restrict, min_year=settings.default_min_year if floors else None)
+    raw = index.search(ctx.P, limit=settings.pool, flt=flt)
     if restrict:
         raw = [f for f in raw if in_restriction(f, restrict)]
     for f in raw:       # the retrieval similarity, kept for the trace
         f.score = float(f.vector @ ctx.P)
+    notes: dict = {}
+    if floors and settings.min_similarity:
+        low = [f for f in raw if f.score < settings.min_similarity]
+        if low:
+            raw = [f for f in raw if f.score >= settings.min_similarity]
+            notes["below_similarity_floor"] = len(low)
+    if exclude:
+        shown = [f for f in raw if in_restriction(f, exclude)]
+        if shown:
+            raw = [f for f in raw if not in_restriction(f, exclude)]
+            notes["already_shown_removed"] = len(shown)
     kept = [f for f in raw if not is_cited(f, ctx) and not franchise_hit(f, ctx) and not genre_or_format_hit(f, ctx)]
     pool = penalised(kept, ctx, settings.penalty_lambda)
     if reorder is None or len(pool) <= 1:
-        return Output(pool[:k], pool, [], ctx, "penalty")
+        return Output(pool[:k], pool, [], ctx, "penalty", notes)
     head = pool[:settings.rerank_pool]
     try:
         order = reorder(request, signals, [c["title"] for c in ctx.cited], head)
     except Exception:  # noqa: BLE001  (the LLM is an improvement, not a requirement: keep the penalty order)
-        return Output(pool[:k], pool, [], ctx, "penalty_after_error")
+        return Output(pool[:k], pool, [], ctx, "penalty_after_error", notes)
     seen, ranked = set(), []
     for i in order:
         if 0 <= i < len(head) and i not in seen:
             seen.add(i)
             ranked.append(head[i])
     ranked += [head[i] for i in range(len(head)) if i not in seen]
-    return Output(ranked[:k], pool, ranked, ctx, "llm_request")
+    return Output(ranked[:k], pool, ranked, ctx, "llm_request", notes)

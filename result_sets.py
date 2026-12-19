@@ -49,6 +49,13 @@ def _first(value: Any) -> str | None:
     return _text(value)
 
 
+def _joined(value: Any) -> str | None:
+    """All the countries a source gave, as one text ("Stati Uniti; Germania"): a co-production is not American only because the first name is."""
+    if isinstance(value, list):
+        return "; ".join(t for v in value if (t := _text(v))) or None
+    return _text(value)
+
+
 def _filters(arguments: Any) -> dict[str, Any]:
     args = arguments if isinstance(arguments, dict) else {}
     return {k: args[k] for k in _FILTER_ARGS if args.get(k) not in (None, "", [])}
@@ -89,7 +96,7 @@ def _cinema_sets(arguments: Any, result: dict[str, Any]) -> list[tuple[str, str 
 def _film_rag_sets(result: dict[str, Any]) -> list[tuple[str, str | None, list[ResultItem]]]:
     rows = _rows((result.get("metadata") or {}).get("films"))
     items = [it for i, r in enumerate(rows[:MAX_ITEMS], start=1)
-             if (it := _item(i, r, imdb_id=_text(r.get("imdb_id")), director=_first(r.get("directors")), country=_first(r.get("countries"))))]
+             if (it := _item(i, r, imdb_id=_text(r.get("imdb_id")), director=_first(r.get("directors")), country=_joined(r.get("countries"))))]
     return [("movie", None, items)] if items else []
 
 
@@ -97,7 +104,7 @@ def _series_rag_sets(result: dict[str, Any]) -> list[tuple[str, str | None, list
     body = (result.get("metadata") or {}).get("series_rag")
     rows = _rows(body.get("items")) if isinstance(body, dict) else []
     items = [it for i, r in enumerate(rows[:MAX_ITEMS], start=1)
-             if (it := _item(i, r, imdb_id=_text(r.get("imdb_id")), country=_first(r.get("countries"))))]
+             if (it := _item(i, r, imdb_id=_text(r.get("imdb_id")), country=_joined(r.get("countries"))))]
     return [("series", None, items)] if items else []
 
 
@@ -288,9 +295,29 @@ def _value(item: ResultItem, source: ResultSet, field: str) -> Any:
     return None
 
 
+_COUNTRY_ALIASES = {"stati uniti d america": "stati uniti", "usa": "stati uniti", "us": "stati uniti", "u s a": "stati uniti", "united states": "stati uniti",
+                    "united states of america": "stati uniti", "uk": "regno unito", "united kingdom": "regno unito", "gran bretagna": "regno unito"}
+
+
+def _country_key(name: str) -> str:
+    key = _norm(name)
+    return _COUNTRY_ALIASES.get(key, key)
+
+
+def _holds_country(flt: ScopeFilter, value: Any) -> bool | None:
+    """`value` may list several countries ("A; B"): eq = one of them is the wanted country, ne = none is. Spellings of one country (Stati Uniti / USA) are one."""
+    mine = {_country_key(c) for c in str(value).split(";") if _country_key(c)}
+    wanted = _country_key(str(flt.value))
+    if not mine or not wanted:
+        return None
+    return (wanted in mine) if flt.op == "eq" else (wanted not in mine) if flt.op == "ne" else None
+
+
 def _holds(flt: ScopeFilter, value: Any) -> bool | None:
     if value in (None, ""):
         return None  # unknown: the data does not say
+    if flt.field == "country":
+        return _holds_country(flt, value)
     if isinstance(flt.value, int):
         if not isinstance(value, int):
             return None
@@ -388,6 +415,34 @@ def restrict_payload(allowed: ScopeItems) -> dict[str, Any]:
     an item may lack the id (a ranking from the cinema database carries `work_id` only) and the id alone would drop it."""
     return {"imdb_ids": [it.imdb_id for it in allowed.items if it.imdb_id],
             "titles": [{"title": it.title, "original_title": it.original_title, "year": it.year} for it in allowed.items]}
+
+
+def exclude_payload(queue: list[ResultSet], kind: str) -> dict[str, Any]:
+    """Every work of `kind` the user was already shown in this conversation (`turn.TOOL_PARAM_EXCLUDE`, same shape as `restrict_payload`): a NEW search of a RAG
+    never returns them again. Empty when the queue has none of that kind."""
+    items = [it for rs in queue if rs.kind == kind for it in rs.items]
+    if not items:
+        return {}
+    return {"imdb_ids": sorted({it.imdb_id for it in items if it.imdb_id}),
+            "titles": [{"title": it.title, "original_title": it.original_title, "year": it.year} for it in items]}
+
+
+def shown_block(queue: list[ResultSet], kinds: set[str]) -> str:
+    """Text for the final answer when a NEW search left out the works the user was already shown: those works (with the country and director the source gave),
+    and what to do with them. Italian like the other rules of the final prompt. Empty without such works."""
+    lines: list[str] = []
+    for rs in queue:
+        if rs.kind not in kinds:
+            continue
+        for it in rs.items:
+            extra = ", ".join(v for v in (it.country, it.director and f"dir. {it.director}") if v)
+            lines.append(f"- {it.title}" + (f" ({it.year})" if it.year else "") + (f" [{extra}]" if extra else ""))
+    if not lines:
+        return ""
+    return ("Titoli già proposti all'utente nei turni precedenti (non sono risultati di questa ricerca, che li ha esclusi):\n" + "\n".join(lines)
+            + "\nNon riproporli come novità. Se la richiesta chiede di TENERE o FILTRARE ciò che era già stato proposto (per esempio «lasciami solo i film», «tieni quelli non americani», «aggiungine uno»), "
+              "riporta prima quelli che soddisfano ancora il vincolo, usando SOLO il paese e i dati indicati qui (un titolo il cui paese non rispetta il vincolo si toglie; se il paese manca dillo), "
+              "poi i risultati nuovi di questa ricerca.")
 
 
 # ---- seed_expansion: the list is where a new search STARTS ------------------------------------------------------------------------------

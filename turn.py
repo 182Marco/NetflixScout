@@ -98,6 +98,9 @@ TOOL_PARAM_RESTRICT_TO = "restrict_to"
 # Same rule, for a seed_expansion scope: the works a RAG search starts FROM (cited as references of closeness, hence also left out of its results),
 # `[{"title", "original_title", "year"}]`. See `result_sets.seed_payload`.
 TOOL_PARAM_SEEDS = "seed_titles"
+# Set by the orchestrator ONLY: the works the user was already shown in this conversation (same shape as `restrict_to`), which a NEW RAG search never returns again.
+# See `result_sets.exclude_payload`.
+TOOL_PARAM_EXCLUDE = "exclude_works"
 
 
 # Result of one tool run, set by the tool in `result["outcome"]` (outside `metadata`, so it

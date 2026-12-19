@@ -100,13 +100,16 @@ class FilmIndex:
         pool = exact or films
         return sorted(pool, key=lambda f: f.year or 9999)[0] if pool else None
 
-    def positive_filter(self, sg: Signals, restrict: dict | None = None) -> models.Filter | None:
-        """Filters the request states as WANTED, evaluated by Qdrant. `restrict` (set by the orchestrator, see `restriction_filter`) confines the search to given films."""
+    def positive_filter(self, sg: Signals, restrict: dict | None = None, *, min_year: int | None = None) -> models.Filter | None:
+        """Filters the request states, evaluated by Qdrant: wanted ones (`must`) and excluded countries (`must_not`), never part of the embedded text.
+        `restrict` (set by the orchestrator, see `restriction_filter`) confines the search to given films. `min_year` is the default floor of the caller
+        (the oldest films are skipped unless the request is about old films or names a year); an explicit `year_from` of the request wins over it."""
         must = []
         if restrict:
             must.append(restriction_filter(restrict))
-        if sg.year_from is not None or sg.year_to is not None:
-            must.append(models.FieldCondition(key="year", range=models.Range(gte=sg.year_from, lte=sg.year_to)))
+        year_from = sg.year_from if sg.year_from is not None else min_year
+        if year_from is not None or sg.year_to is not None:
+            must.append(models.FieldCondition(key="year", range=models.Range(gte=year_from, lte=sg.year_to)))
         if sg.countries:
             must.append(models.FieldCondition(key="country", match=models.MatchAny(any=list(sg.countries))))
         if sg.directors:
@@ -115,7 +118,8 @@ class FilmIndex:
             must.append(models.FieldCondition(key="actor_names_norm", match=models.MatchAny(any=[norm(a) for a in sg.actors])))
         for term in sg.rare_terms:
             must.append(models.FieldCondition(key="synopsis", match=models.MatchText(text=term)))
-        return models.Filter(must=must) if must else None
+        must_not = [models.FieldCondition(key="country", match=models.MatchAny(any=list(sg.avoid_countries)))] if sg.avoid_countries else []
+        return models.Filter(must=must or None, must_not=must_not or None) if (must or must_not) else None
 
     def genre_share(self, term: str) -> float:
         """Upper bound of the share of the catalogue whose genre labels contain `term` (guards against a too-wide genre filter)."""

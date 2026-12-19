@@ -7,6 +7,7 @@ from typing import Callable
 import numpy as np
 from qdrant_client import models
 
+from .constants import DEFAULT_MIN_SIMILARITY, DEFAULT_MIN_YEAR
 from .index import Item, SeriesIndex, _eq, in_restriction
 from .signals import SeriesSignals, fallback
 from .text import base_title_norm, norm, unit, verified_rare_terms
@@ -19,6 +20,8 @@ class Settings:
     pool: int = 50
     penalty_lambda: float = 0.5
     rerank_pool: int = 40
+    default_min_year: int | None = DEFAULT_MIN_YEAR      # the oldest series are skipped unless the request is about them; None = no floor
+    min_similarity: float = DEFAULT_MIN_SIMILARITY       # candidates less similar than this to what is wanted are junk; 0 = no floor
 
 
 @dataclass
@@ -49,11 +52,17 @@ def _resolve_series(index: SeriesIndex, sg: SeriesSignals) -> tuple[list[str] | 
 Reorder = Callable[[str, SeriesSignals, list[Item]], list[int]]
 
 
+def default_floor_applies(sg: SeriesSignals, restrict: dict | None) -> bool:
+    """The default floors apply to a description search of series or TV films; not to old works, a year, a person, a confined list or a named series."""
+    return sg.level in ("series", "tv_movie") and not (restrict or sg.historical_ok or sg.year_from is not None or sg.year_to is not None or sg.cast_names or sg.creator_names
+                                                       or sg.rare_terms or sg.about_manga_or_original_work)
+
+
 def search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, settings: Settings = Settings(), reorder: Reorder | None = None,
-           request: str = "", restrict: dict | None = None) -> Output:
+           request: str = "", restrict: dict | None = None, exclude: dict | None = None) -> Output:
     """`restrict` (set by the orchestrator under a strict_subset scope) confines the search to the listed works: Qdrant filters the dense search, and every
     other path (exact title, listings) is checked afterwards, so nothing outside the list can come out."""
-    out = _search(index, embed, sg, k=k, settings=settings, reorder=reorder, request=request, restrict=restrict)
+    out = _search(index, embed, sg, k=k, settings=settings, reorder=reorder, request=request, restrict=restrict, exclude=exclude)
     if not restrict:
         return out
     keep = lambda items: [it for it in items if in_restriction(it, restrict)]
@@ -66,7 +75,7 @@ def search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, setti
 
 
 def _search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, settings: Settings, reorder: Reorder | None, request: str,
-            restrict: dict | None) -> Output:
+            restrict: dict | None, exclude: dict | None = None) -> Output:
     notes: dict = {}
     if sg.rare_terms and request:
         kept_terms, dropped_terms = verified_rare_terms(sg.rare_terms, request)
@@ -106,6 +115,9 @@ def _search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, sett
     vecs = embed(texts)
     P = unit(vecs[0])
     negatives = [unit(v) for v in vecs[1:]]
+    seed_ids: set[str] = set()                   # every record of a cited work (references AND things to avoid): never returned, whatever name the catalogue gives it
+    for t in [*sg.like_titles, *sg.avoid_titles]:
+        seed_ids |= {i.record_id for i in index.find_titles(t, levels=("series", "tv_movie"))}
     if sg.like_titles:                          # a cited series that exists steers the search with its own vector
         pos = [P]
         for t in sg.like_titles:
@@ -116,11 +128,23 @@ def _search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, sett
                     pos.append(got[0].vector)
                     notes.setdefault("references_resolved", []).append(hit[0].title)
         P = unit(np.mean(pos, axis=0))
-    raw = index.query(P, limit=settings.pool, flt=index.positive_filter(sg, series_ids=series_ids, restrict=restrict))
+    floors = default_floor_applies(sg, restrict)
+    raw = index.query(P, limit=settings.pool, flt=index.positive_filter(sg, series_ids=series_ids, restrict=restrict, min_year=settings.default_min_year if floors else None))
     for it in raw:
         it.score = float(it.vector @ P)
+    if floors and settings.min_similarity:
+        low = [it for it in raw if it.score < settings.min_similarity]
+        if low:
+            raw = [it for it in raw if it.score >= settings.min_similarity]
+            notes["below_similarity_floor"] = len(low)
     cited = {norm(t) for t in [*sg.avoid_titles, *sg.like_titles] if norm(t)}
-    kept = [it for it in raw if not ({norm(it.title), base_title_norm(it.title), norm(it.series_title), base_title_norm(it.series_title)} & cited)]
+    kept = [it for it in raw if it.record_id not in seed_ids and it.series_id not in seed_ids
+            and not ({norm(it.title), base_title_norm(it.title), norm(it.series_title), base_title_norm(it.series_title), norm(it.original_title or "")} & cited)]
+    if exclude and sg.level in ("series", "tv_movie"):    # works the user was already shown
+        shown = [it for it in kept if in_restriction(it, exclude)]
+        if shown:
+            kept = [it for it in kept if not in_restriction(it, exclude)]
+            notes["already_shown_removed"] = len(shown)
     if negatives and kept:
         M = np.stack([it.vector for it in kept])
         sc = M @ P - settings.penalty_lambda * np.max(M @ np.stack(negatives).T, axis=1)

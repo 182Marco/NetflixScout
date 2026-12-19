@@ -128,7 +128,7 @@ def test_year_country_and_subtype_filters(index):
     base = dict(positive_it="x", positive_en="x")
     assert [i.record_id for i in R.search(index, fake_embed, R.SeriesSignals(year_from=2005, **base), k=10).items] == ["s3"]
     assert [i.record_id for i in R.search(index, fake_embed, R.SeriesSignals(countries=["Italia"], **base), k=10).items] == ["s1"]
-    assert [i.record_id for i in R.search(index, fake_embed, R.SeriesSignals(subtypes=["tv_series"], **base), k=10).items] == ["s1", "s3"]
+    assert [i.record_id for i in R.search(index, fake_embed, R.SeriesSignals(subtypes=["tv_series"], **base), k=10, settings=R.Settings(default_min_year=None, min_similarity=0)).items] == ["s1", "s3"]  # the default floors are not under test here
     assert [i.record_id for i in R.search(index, fake_embed, R.SeriesSignals(cast_names=["Rossi"], **base), k=10).items] == ["s1"]
 
 

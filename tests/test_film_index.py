@@ -38,7 +38,7 @@ class FakeIndex:
                 return f
         return None
 
-    def positive_filter(self, sg):
+    def positive_filter(self, sg, restrict=None, min_year=None):
         return "FILTER" if (sg.year_from or sg.actors) else None
 
     def genre_share(self, term):
@@ -151,7 +151,7 @@ def test_a_restriction_confines_the_search_and_a_homonym_of_another_year_is_not_
     assert restriction_filter({}).must[0].match.value == "__none__"  # nothing listed: nothing may match, never the whole catalogue
 
     idx = FakeIndex([film("a", "Canaris", 0.0, year=1954), film("b", "Canaris", 0.05, year=1990), film("c", "Fuori", 0.1)])
-    idx.positive_filter = lambda sg, restrict=None: ("RESTRICT", restrict)
+    idx.positive_filter = lambda sg, restrict=None, min_year=None: ("RESTRICT", restrict)
     out = search(idx, embed, sig(), "q", k=5, settings=Settings(), restrict={"imdb_ids": [], "titles": [{"title": "Canaris", "original_title": None, "year": 1954}]})
     assert titles(out) == ["Canaris"] and out.films[0].year == 1954 and idx.last_filter[0] == "RESTRICT"
 
@@ -172,7 +172,7 @@ def test_seeds_become_references_of_closeness_and_leave_the_results(monkeypatch)
 class HardFilterIndex(FakeIndex):
     """The plot word `gangster` is a hard filter that leaves one film; without it the pool has three."""
 
-    def positive_filter(self, sg):
+    def positive_filter(self, sg, restrict=None, min_year=None):
         return "RARE" if sg.rare_terms else None
 
     def search(self, vector, *, limit, flt=None, with_vectors=True):

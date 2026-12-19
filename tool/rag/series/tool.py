@@ -13,6 +13,7 @@ from turn import (
     OUTCOME_ERROR,
     OUTCOME_OK,
     RESULT_FOLLOW_UP,
+    TOOL_PARAM_EXCLUDE,
     TOOL_PARAM_RESTRICT_TO,
     TOOL_PARAM_SEEDS,
     TOOL_PARAM_TURN_ID,
@@ -144,6 +145,8 @@ class SeriesRagTool:
         restrict = arguments.pop(TOOL_PARAM_RESTRICT_TO, None)  # set by the orchestrator under a strict_subset scope
         restrict = restrict if isinstance(restrict, dict) and restrict else None
         seeds = arguments.pop(TOOL_PARAM_SEEDS, None)  # set by the orchestrator under a seed_expansion scope
+        exclude = arguments.pop(TOOL_PARAM_EXCLUDE, None)  # set by the orchestrator: the works the user was already shown
+        exclude = exclude if isinstance(exclude, dict) and exclude else None
         # The user's standalone query drives the search; the planner's `arguments.query` is only a hint for the parser (as in the film index).
         hint = str(arguments.get("query") or "").strip()
         arguments["query"] = query or hint
@@ -169,9 +172,10 @@ class SeriesRagTool:
                 notes["seeded_from_set"] = len(names)
             k = request.k_final or signals.requested_count or self.config.k_final
             k = max(1, min(int(k), 10))
-            settings = R.Settings(pool=self.config.pool, penalty_lambda=self.config.penalty_lambda, rerank_pool=self.config.rerank_pool)
+            settings = R.Settings(pool=self.config.pool, penalty_lambda=self.config.penalty_lambda, rerank_pool=self.config.rerank_pool,
+                                  default_min_year=self.config.default_min_year, min_similarity=self.config.min_similarity)
             t_search = time.perf_counter()
-            out = R.search(self._index(), embed, signals, k=k, settings=settings, reorder=reorder, request=request.query, restrict=restrict)
+            out = R.search(self._index(), embed, signals, k=k, settings=settings, reorder=reorder, request=request.query, restrict=restrict, exclude=exclude)
         except Exception as exc:  # noqa: BLE001  (Qdrant down, collection missing, OpenAI unreachable: an error the answer can state)
             return self._failure(request.query, "series_rag_unavailable", detail=type(exc).__name__)
         total_ms = round((time.perf_counter() - t0) * 1000)
