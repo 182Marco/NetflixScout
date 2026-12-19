@@ -139,10 +139,11 @@ def test_with_the_flag_the_schema_has_the_field_and_stays_under_the_limit():
     assert "IMDb" in schema["properties"]["rating"]["description"]
     assert len(_compact(schema)) < MAX_PLANNER_CHARS
     plain = planner_schema()
-    assert plain["properties"]["operation"]["enum"] + ["awards_ranking"] == schema["properties"]["operation"]["enum"]
-    assert set(plain["properties"]) | {"original_language", "rating", "min_awards"} == set(schema["properties"])
+    assert plain["properties"]["operation"]["enum"] + ["awards_ranking", "compare"] == schema["properties"]["operation"]["enum"]
+    assert set(plain["properties"]) | {"original_language", "rating", "min_awards", "exclude_person", "titles"} == set(schema["properties"])
     for name in set(plain["properties"]) - {"operation"}:  # shorter wording only: the same fields keep their type and enum (`operation` gains awards_ranking, checked above)
-        assert {k: v for k, v in plain["properties"][name].items() if k != "description"} == {k: v for k, v in schema["properties"][name].items() if k != "description"}
+        bounds = {"description", "maxLength", "minLength", "minimum", "maximum", "exclusiveMinimum", "maxItems", "minItems"}  # validation bounds: the model checks them, the flagged wording leaves them out
+        assert {k: v for k, v in plain["properties"][name].items() if k not in bounds} == {k: v for k, v in schema["properties"][name].items() if k not in bounds}
 
 
 def test_the_rule_about_thresholds_exists_only_with_the_flag(rated: Path):

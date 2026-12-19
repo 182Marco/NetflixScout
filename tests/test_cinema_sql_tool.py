@@ -132,7 +132,7 @@ def test_the_planner_schema_is_compact_and_the_description_lists_the_real_views(
     schema = planner_schema()
     text = json.dumps(schema, separators=(",", ":"))
     assert len(text) < 4100 and '"title":"' not in text and '"default":null' not in text and '"anyOf":[{"type":"string"},{"type":"null"}]' not in text
-    assert set(schema["properties"]["operation"]["enum"]) | {"awards_ranking"} == set(__import__("tool.cinema_db.operations", fromlist=["OPERATIONS"]).OPERATIONS)  # awards_ranking: flagged schema only
+    assert set(schema["properties"]["operation"]["enum"]) | {"awards_ranking", "compare"} == set(__import__("tool.cinema_db.operations", fromlist=["OPERATIONS"]).OPERATIONS)  # awards_ranking: flagged schema only
     summary = views_summary()
     for view in ("v_work(", "v_person(", "v_credit(", "v_award_result(", "v_work_relation(", "v_franchise("):
         assert view in summary

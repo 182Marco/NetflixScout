@@ -228,36 +228,67 @@ def awards_count(column: str | None, value: object, pattern: str | Sequence[str]
 # ---- ranking of works by awards WON ---------------------------------------------------------------------------------------------
 # One distinct award = ceremony year + award + category (+ the work): the rows of a prize shared by several people are one award, and a film that won
 # Best Picture and Best Director has two. Computed here, by the database, never by the model.
-_WON_AWARD = "count(DISTINCT coalesce(ceremony_year, '') || '|' || coalesce(award, '') || '|' || coalesce(category, ''))"
+_AWARD_KEY = "coalesce(ceremony_year, '') || '|' || coalesce(award, '') || '|' || coalesce(category, '')"
+_WON_AWARD = f"count(DISTINCT {_AWARD_KEY})"
 
 
-def _ranking_scope(type_: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None) -> tuple[str, list]:
-    """WHERE of the ranking WITHOUT the language: wins of works of the requested kind in the requested ceremony years (and award names)."""
+def person_scope(include_id: int | None, exclude_id: int | None, role: str | None = None) -> tuple[str, list]:
+    """EXISTS / NOT EXISTS on the credits of a work, by RESOLVED person id (never by a title or a name): «with X» keeps the works X appears in (cast, or `role`),
+    «not X» / «excluding X» drops every work X has a credit in. Correlated with the work_id of the award row."""
+    sql, params = "", []
+    if include_id is not None:
+        role_sql, role_params = ("c.role = ?", [role]) if role else ("c.is_cast = 1", [])
+        sql += f" AND EXISTS (SELECT 1 FROM v_credit c WHERE c.work_id = v_award_result.work_id AND c.person_id = ? AND {role_sql})"
+        params += [include_id, *role_params]
+    if exclude_id is not None:
+        sql += " AND NOT EXISTS (SELECT 1 FROM v_credit x WHERE x.work_id = v_award_result.work_id AND x.person_id = ?)"
+        params.append(exclude_id)
+    return sql, params
+
+
+def _ranking_scope(type_: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None,
+                   include_person_id: int | None = None, exclude_person_id: int | None = None, role: str | None = None) -> tuple[str, list]:
+    """WHERE of the ranking WITHOUT the language: wins of works of the requested kind in the requested ceremony years (and award names, and the people)."""
     years, params = _year_filters("ceremony_year", year_from, year_to)
     sql = f"outcome = 'won' AND work_id IS NOT NULL AND work_id IN (SELECT work_id FROM v_work WHERE kind IN ({_kinds(kinds_for(type_))})){years}"
     if pattern:
         clause, clause_params = _name_clause(pattern)
         sql += f" AND {clause}"
         params += clause_params
-    return sql, params
+    people_sql, people_params = person_scope(include_person_id, exclude_person_id, role)
+    return sql + people_sql, params + people_params
 
 
 def awards_ranking(type_: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None, min_awards: int, limit: int,
-                   language: str | None = None) -> Query:
+                   language: str | None = None, include_person_id: int | None = None, exclude_person_id: int | None = None, role: str | None = None) -> Query:
     """Works ordered by the number of distinct awards WON. The language filter is part of the WHERE, so it narrows the rows BEFORE they are counted and ranked.
     Ties: earlier year, then title, then id (deterministic). One more row than `limit` is read to know whether the list was cut and whether the cut splits a tie."""
-    scope, params = _ranking_scope(type_, year_from, year_to, pattern)
+    scope, params = _ranking_scope(type_, year_from, year_to, pattern, include_person_id, exclude_person_id, role)
     lang_sql, lparams = _language_filter(language)
     return (f"SELECT work_id, work_title AS title, work_year AS year, {_WON_AWARD} AS awards_won FROM v_award_result WHERE {scope}{lang_sql} "
             f"GROUP BY work_id, work_title, work_year HAVING {_WON_AWARD} >= ? "
             f"ORDER BY awards_won DESC, work_year ASC, work_title ASC, work_id ASC LIMIT {int(limit) + 1}", [*params, *lparams, int(min_awards)])
 
 
-def awards_ranking_unverified(type_: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None) -> Query:
+def awards_ranking_unverified(type_: str | None, year_from: int | None, year_to: int | None, pattern: str | Sequence[str] | None,
+                              include_person_id: int | None = None, exclude_person_id: int | None = None, role: str | None = None) -> Query:
     """Works with wins in the same scope that the language filter can never list: no known original language, or codes that disagree."""
-    scope, params = _ranking_scope(type_, year_from, year_to, pattern)
+    scope, params = _ranking_scope(type_, year_from, year_to, pattern, include_person_id, exclude_person_id, role)
     return (f"SELECT count(DISTINCT work_id) AS works FROM v_award_result WHERE {scope} AND work_id NOT IN "
             f"(SELECT work_id FROM v_work_original_language WHERE status = 'known' GROUP BY work_id HAVING COUNT(DISTINCT iso639_1) = 1)", params)
+
+
+def awards_won_of_works(work_ids: Sequence[int]) -> Query:
+    """Batch (one query for N works instead of one per work): distinct awards WON and NOMINATED, counted by the database like the ranking."""
+    return (f"SELECT work_id, count(DISTINCT CASE WHEN outcome = 'won' THEN {_AWARD_KEY} END) AS won, "
+            f"count(DISTINCT CASE WHEN outcome = 'nominated' THEN {_AWARD_KEY} END) AS nominated FROM v_award_result "
+            f"WHERE work_id IN ({_marks(len(work_ids))}) GROUP BY work_id LIMIT {len(work_ids)}", list(work_ids))
+
+
+def ratings_of_works(work_ids: Sequence[int]) -> Query:
+    """Batch: every recorded rating of N works in one query."""
+    return (f"SELECT work_id, source, audience, rating, scale_max, vote_count, as_of FROM v_work_rating WHERE work_id IN ({_marks(len(work_ids))}) "
+            f"ORDER BY work_id, source LIMIT {10 * len(work_ids)}", list(work_ids))
 
 
 def original_titles(work_ids: Sequence[int]) -> Query:

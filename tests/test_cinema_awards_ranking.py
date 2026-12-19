@@ -196,7 +196,7 @@ def test_the_results_carry_title_original_title_year_and_count(ranked: Path):
 # ---- validation, flag and planner ----------------------------------------------------------------------------------------------------
 
 def test_the_operation_ranks_works_and_counts_wins_only():
-    for bad in ({"title": "X"}, {"person": "X"}, {"outcome": "nominated"}):
+    for bad in ({"title": "X"}, {"outcome": "nominated"}):
         with pytest.raises(ValidationError):
             CinemaSqlInput(query="q", operation="awards_ranking", original_language="de", **bad)
     with pytest.raises(ValidationError):

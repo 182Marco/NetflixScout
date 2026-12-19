@@ -76,7 +76,7 @@ V2_FILE = {"cinema_db": {"enabled": True, "db_path": "cinema_db/data/cinema.sqli
 
 # ---- the feature flag and the registration ------------------------------------------------------------------------------------------
 def test_the_flag_is_on_by_default_with_the_candidate_6_file_and_the_config_has_exactly_the_documented_keys() -> None:
-    assert CONFIG["cinema_db"] == {"enabled": True, "db_path": "cinema_db/data/cinema.v4.candidate6.sqlite3", "max_queries_per_turn": 12, "default_limit": 25}
+    assert CONFIG["cinema_db"] == {"enabled": True, "db_path": "cinema_db/data/cinema.v4.candidate6.sqlite3", "max_queries_per_turn": 24, "default_limit": 25}
     assert "cinema_sql" in CONFIG["orchestrator"]["allowed_tools"] and "cinema_sql" in CONFIG["orchestrator"]["tool_final_instructions"]
 
 
@@ -85,7 +85,7 @@ def test_off_the_tool_is_not_registered_and_on_it_is(monkeypatch) -> None:
     off = app_module.build_app(OFF_BOTH)["orchestrator"]
     on = app_module.build_app(V2_FILE)["orchestrator"]
     assert "cinema_sql" not in off.tools and "cinema_sql" not in off._allowed_tool_names()
-    assert "cinema_sql" in on.tools and on.tools["cinema_sql"].config.max_queries_per_turn == 12
+    assert "cinema_sql" in on.tools and on.tools["cinema_sql"].config.max_queries_per_turn == 24
     assert [t for t in on.tools if t != "cinema_sql"] == list(off.tools)  # every other tool is the same, in the same order
 
 

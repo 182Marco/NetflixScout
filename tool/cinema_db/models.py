@@ -56,7 +56,7 @@ def rating_text(clauses: tuple[tuple[str, float], ...]) -> str:
 
 Operation = Literal[
     "find_work", "work_card", "find_person", "filmography", "cast", "crew", "collaborations",
-    "awards", "series", "companies", "franchise", "relations", "ratings", "movielens", "provenance", "sql", "awards_ranking",
+    "awards", "series", "companies", "franchise", "relations", "ratings", "movielens", "provenance", "sql", "awards_ranking", "compare",
 ]
 Role = Enum("Role", {r: r for r in ROLES}, type=str)  # an Enum: the planner schema defines it once and references it twice
 
@@ -109,6 +109,8 @@ class CinemaSqlInput(BaseModel):
     tag: str | None = Field(default=None, max_length=100, description="by_tag: user tag.")
     original_language: str | None = Field(default=None, description="ISO 639-1 original (not spoken) language: de, it. Awards, filmography, ratings.")
     min_awards: int | None = Field(default=None, ge=1, le=1000, description="awards_ranking: minimum awards won.")
+    exclude_person: str | None = Field(default=None, max_length=MAX_TEXT_CHARS, description="awards_ranking: drop the works this person is credited in («not X»). «With X» = `person`.")
+    titles: list[str] | None = Field(default=None, min_length=2, max_length=5, description="compare: 2-5 titles, 'Title (year)', awards and ratings side by side.")
     rating: str | None = Field(default=None, description="ratings without a work: IMDb 0-10 threshold, e.g. '>8', '>=7,<9'.")
     limit: int | None = Field(default=None, ge=1, le=MAX_LIMIT, description="Rows (default 25).")
     sql: str | None = Field(default=None, max_length=2000, description="sql only: ONE SELECT with ? and a LIMIT.")
@@ -133,9 +135,15 @@ class CinemaSqlInput(BaseModel):
             if op not in LANGUAGE_OPERATIONS or (has_work and op != "filmography"):
                 raise ValueError("original_language filters awards without a work, filmography and ratings without a work")
             self.original_language = code
+        if op != "awards_ranking" and self.exclude_person is not None:
+            raise ValueError("exclude_person is only for awards_ranking")
+        if op != "compare" and self.titles is not None:
+            raise ValueError("titles is only for compare")
+        if op == "compare" and (self.titles is None or has_work or self.person or self.person_id):
+            raise ValueError("compare takes only titles (2-5, 'Title (year)')")
         if op == "awards_ranking":
-            if has_work or self.person or self.person_id or self.wikidata_id:
-                raise ValueError("awards_ranking ranks works: it takes no work or person")
+            if has_work or self.wikidata_id:
+                raise ValueError("awards_ranking ranks works: it takes no work (person and exclude_person only filter the credits)")
             if self.outcome == "nominated":
                 raise ValueError("awards_ranking counts awards WON: nominations are not ranked")
             if self.limit is not None and self.limit > RANKING_MAX_LIMIT:

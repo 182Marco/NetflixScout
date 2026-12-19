@@ -43,4 +43,4 @@ DEFAULT_FUNCTIONS: frozenset[str] = frozenset(
     }
 )
 # Syntax that renders like a call but is not reported by the authorizer as a function.
-SYNTAX_CALLS: frozenset[str] = frozenset({"cast"})
+SYNTAX_CALLS: frozenset[str] = frozenset({"cast", "exists"})  # EXISTS (SELECT ...) is syntax: its subquery is checked like any other (views, depth, functions)

@@ -5,15 +5,17 @@ Each function takes the validated request, the session and the row limit, and re
 """
 from __future__ import annotations
 
+import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import queries as Q
 from .constants import IDS_FOR_FIRST, MAX_LIMIT, ML_MIN_RATINGS, RANKING_DEFAULT_LIMIT, RANKING_MAX_LIMIT, SERIES_KINDS
+from .award_sql import normalize_award_equality
 from .models import CinemaSqlInput, parse_rating
 from .names import normalize_name
-from .resolve import AMBIGUOUS, NOT_FOUND, RESOLVED, UNVERIFIED, Resolution, resolve_named, resolve_person, resolve_work
+from .resolve import AMBIGUOUS, NOT_FOUND, RESOLVED, UNVERIFIED, Resolution, _resolve_work, resolve_named, resolve_person, resolve_work
 from .ml_titles import normalize_title
 from .session import Session
 
@@ -253,13 +255,42 @@ def _awards_with_people(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(grouped.values())
 
 
+def _ranking_people(request: CinemaSqlInput, session: Session) -> OpResult | tuple[int | None, int | None, str | None, str | None]:
+    """Resolve «with X» (`person`/`person_id`) and «not X» (`exclude_person`) to person ids BEFORE the ranking: the query then filters by id with EXISTS / NOT EXISTS."""
+    include_id = exclude_id = None
+    with_name = without_name = None
+    if request.person or request.person_id:
+        res = resolve_person(session, name=request.person, person_id=request.person_id, wikidata_id=None, birth_year=request.birth_year, needs_credits=True)
+        if res.status != RESOLVED:
+            return _unresolved(res, kind="person")
+        include_id, with_name = res.entity["person_id"], res.entity["name"]
+    if request.exclude_person:
+        res = resolve_person(session, name=request.exclude_person, person_id=None, wikidata_id=None, birth_year=None, needs_credits=True)
+        if res.status != RESOLVED:
+            return _unresolved(res, kind="person")
+        exclude_id, without_name = res.entity["person_id"], res.entity["name"]
+    return include_id, exclude_id, with_name, without_name
+
+
 def awards_ranking(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
     """Works ordered by the number of distinct awards WON, counted by the database. The original-language filter (TMDb, one verified code per work) sits in the
     same WHERE as the count, so it narrows the rows before they are grouped and ranked; works without a verified language are never ranked, only counted."""
     shown_limit = min(request.limit or RANKING_DEFAULT_LIMIT, RANKING_MAX_LIMIT)
     type_ = request.type or "film"
     pattern = _award_patterns(request.award) if request.award and normalize_name(request.award) else None
-    rows = session.rows(*Q.awards_ranking(type_, request.year_from, request.year_to, pattern, request.min_awards or 1, shown_limit, request.original_language))
+    people = _ranking_people(request, session)
+    if isinstance(people, OpResult):  # a person that cannot be identified is never dropped silently: the planner and the user must see it
+        return people
+    include_id, exclude_id, with_person, without_person = people
+    role = request.role
+    rows = session.rows(*Q.awards_ranking(type_, request.year_from, request.year_to, pattern, request.min_awards or 1, shown_limit, request.original_language,
+                                         include_id, exclude_id, role))
+    relaxed = None
+    if not rows and isinstance(pattern, list) and len(pattern) > 1:  # normalised retry: the first significant word of the award, same filters, ids only
+        relaxed = pattern[:1]
+        rows = session.rows(*Q.awards_ranking(type_, request.year_from, request.year_to, relaxed, request.min_awards or 1, shown_limit, request.original_language,
+                                             include_id, exclude_id, role))
+        pattern = relaxed if rows else pattern
     cut = len(rows) > shown_limit
     tie_cut = cut and rows[shown_limit]["awards_won"] == rows[shown_limit - 1]["awards_won"]
     rows = rows[:shown_limit]
@@ -270,9 +301,17 @@ def awards_ranking(request: CinemaSqlInput, session: Session, limit: int) -> OpR
     for i in range(0, len(ranking), IDS_FOR_FIRST):  # imdb_id and tmdb_id of every ranked work (the SQL guard allows 16 parameters): the poster cards are looked up by IMDb id
         _with_ids(session, ranking[i:i + IDS_FOR_FIRST])
     data: dict[str, Any] = {"ranking": ranking, "counted": "awards_won", "type": type_, "min_awards": request.min_awards or 1}
+    if pattern:
+        data["award_filter"] = request.award  # the wins counted are those of this award (names matched case-insensitively on award and category): the answer must say so
     notes = ["awards_ranking"] + _language_notes(request)
+    if with_person or without_person:
+        data.update({k: v for k, v in (("with_person", with_person), ("without_person", without_person)) if v})
+        notes.append("ranking_person_filter")
+    if relaxed and rows:
+        data["award_used"] = relaxed[0].strip("%")
+        notes.append("ranking_award_relaxed")
     if request.original_language:
-        unverified = session.rows(*Q.awards_ranking_unverified(type_, request.year_from, request.year_to, pattern))[0]["works"]
+        unverified = session.rows(*Q.awards_ranking_unverified(type_, request.year_from, request.year_to, pattern, include_id, exclude_id, role))[0]["works"]
         data["works_without_verified_language"] = unverified
         notes.append("ranking_no_language")
     notes += (["ranking_tie_cut"] if tie_cut else []) + (["limit"] if cut else []) + ["coverage"]
@@ -475,13 +514,48 @@ def provenance(request: CinemaSqlInput, session: Session, limit: int) -> OpResul
 
 
 def sql(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
-    result = session.query(request.sql or "", request.params or [])
+    text, params, normalized = normalize_award_equality(request.sql or "", list(request.params or []))
+    result = session.query(text, params)
     rows = [dict(zip(result.columns, r)) for r in result.rows]
     return _empty_or_ok(rows, "no_rows", data={"columns": list(result.columns), "rows": rows}, shown=len(rows), truncated=result.truncated,
-                        notes=["coverage"] + (["limit"] if result.truncated else []))
+                        notes=["coverage"] + (["award_predicate_normalized"] if normalized else []) + (["limit"] if result.truncated else []))
+
+
+_TITLE_YEAR = re.compile(r"^(?P<title>.+?)\s*\((?P<year>\d{4})\)\s*$")
+
+
+def compare(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
+    """2-5 works side by side. Each title is identified once (the only per-work cost); awards, ratings and external ids are then read for ALL of them with
+    one `work_id IN (...)` query each, instead of the awards, ratings and card queries once per work."""
+    resolved: list[dict[str, Any]] = []
+    unresolved: list[dict[str, Any]] = []
+    for text in request.titles or []:
+        m = _TITLE_YEAR.match(text.strip())
+        title, year = (m.group("title"), int(m.group("year"))) if m else (text.strip(), None)
+        res = _resolve_work(session, request.model_copy(update={"operation": "find_work", "titles": None, "title": title, "year": year}))  # identity levels come with the batch below
+        if res.status == RESOLVED:
+            resolved.append({"requested": text, **res.entity})
+        else:
+            unresolved.append({"requested": text, "status": res.status, "reason": res.reason, "candidates": res.candidates[:5]})
+    if not resolved:
+        return OpResult(NOT_FOUND, reason="no_title_identified", data={"unresolved": unresolved})
+    ids = [w["work_id"] for w in resolved]
+    awards_by = {r["work_id"]: r for r in session.rows(*Q.awards_won_of_works(ids))}
+    ratings_by: dict[int, list[dict[str, Any]]] = {}
+    for r in session.rows(*Q.ratings_of_works(ids)):
+        ratings_by.setdefault(r["work_id"], []).append({"source": r["source"], "audience": r["audience"], "rating": r["rating"], "scale_max": r["scale_max"],
+                                                       "votes": r["vote_count"], "as_of": r["as_of"]})
+    works = [{"requested": w["requested"], "work_id": w["work_id"], "title": w.get("title"), "year": w.get("year"), "kind": w.get("kind"), "runtime_min": w.get("runtime_min"),
+              "awards_won": (awards_by.get(w["work_id"]) or {}).get("won", 0), "awards_nominated": (awards_by.get(w["work_id"]) or {}).get("nominated", 0),
+              "ratings": ratings_by.get(w["work_id"], [])} for w in resolved]
+    _with_ids(session, works)
+    data: dict[str, Any] = {"works": works}
+    if unresolved:
+        data["unresolved"] = unresolved
+    return _empty_or_ok(works, "no_title_identified", data=data, shown=len(works), notes=["compare", "ratings", "coverage"])
 
 
 OPERATIONS: dict[str, Callable[[CinemaSqlInput, Session, int], OpResult]] = {
     "find_work": find_work, "work_card": work_card, "find_person": find_person, "filmography": filmography, "cast": cast, "crew": crew,
-    "collaborations": collaborations, "awards": awards, "series": series, "companies": companies, "franchise": franchise, "relations": relations, "ratings": ratings, "movielens": movielens, "provenance": provenance, "sql": sql, "awards_ranking": awards_ranking,
+    "collaborations": collaborations, "awards": awards, "series": series, "companies": companies, "franchise": franchise, "relations": relations, "ratings": ratings, "movielens": movielens, "provenance": provenance, "sql": sql, "awards_ranking": awards_ranking, "compare": compare,
 }

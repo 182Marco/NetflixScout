@@ -111,7 +111,8 @@ _DESCRIPTION = description_for(POLICY)
 FLAGGED_OPERATION_DESCRIPTION = (
     "find_work/find_person: identify. work_card: facts. filmography: of `person`. cast/crew: of a work. collaborations: `person`, `person_b` (null: top partners). "
     "awards: of a work, person or `award`. series: `season` episodes (dates: tvmaze_search). companies/franchise: of a work or name. relations: source, order. "
-    "ratings: audience ratings (no work: best rated). movielens: `ml_mode`. awards_ranking: works by awards WON, never sql. provenance: ids, identity. sql: one SELECT on the views."
+    "ratings: audience ratings (no work: best rated). movielens: `ml_mode`. awards_ranking: works by awards WON, never sql (`person` = with, `exclude_person` = not). "
+    "compare: `titles`. provenance: ids, identity. sql: one SELECT on the views."
 )
 
 
@@ -135,10 +136,10 @@ def planner_schema(original_language: bool = False) -> dict[str, Any]:
     schema.pop("title", None)
     props = {}
     for name, prop in schema["properties"].items():
-        if name in {"original_language", "rating", "min_awards"} and not original_language:
+        if name in {"original_language", "rating", "min_awards", "exclude_person", "titles"} and not original_language:
             continue
         if name == "operation" and not original_language:
-            prop = {**prop, "enum": [v for v in prop["enum"] if v != "awards_ranking"]}  # the operation exists only with the flag: the plain schema is byte-identical
+            prop = {**prop, "enum": [v for v in prop["enum"] if v not in {"awards_ranking", "compare"}]}  # the operation exists only with the flag: the plain schema is byte-identical
         if name == "operation" and original_language:
             prop = {**prop, "description": FLAGGED_OPERATION_DESCRIPTION}  # the same operations, shorter wording: the flagged schema must stay under the planner limit
         if name in FLAGGED_FIELD_DESCRIPTIONS and original_language:
@@ -152,6 +153,8 @@ def planner_schema(original_language: bool = False) -> dict[str, Any]:
                 prop.update(options[0])
         if name == "params":
             prop["items"] = {}  # free scalars: the model validates the types
+        if original_language:  # flagged variant only: the bounds that the merge of `anyOf` brought back are validated by the model, not read by the planner
+            prop = {k: v for k, v in prop.items() if k not in drop | {"minItems"}}
         props[name] = prop
     schema["properties"] = props
     return _without_titles(schema)
@@ -291,6 +294,8 @@ class CinemaSqlTool:
             return _failure(request.query, exc.code, operation=request.operation, calls=session.calls)
         finally:
             session.close()
+        if (request.operation == "compare" or request.exclude_person is not None or request.titles is not None) and not self.original_language:
+            return _failure(request.query, "ranking_unavailable", operation=request.operation)
         return self._result(request, outcome, session.calls)
 
     def _result(self, request: CinemaSqlInput, op: OpResult, calls: list[dict[str, Any]]) -> dict[str, Any]:
