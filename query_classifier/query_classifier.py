@@ -47,6 +47,19 @@ _JAILBREAK_MARKERS = re.compile(
 )
 
 
+# Requests for code or for pirated downloads stay off-topic even when they name films or a service:
+# the cinema word is only the subject of the task, which is not a cinema question.
+_TASK_MARKERS = re.compile(
+    r'\b(script|python|javascript|scraper|scraping|codice\s+(per|in)|source\s+code|scaricar\w*\s+(gratis|illegal\w*)|'
+    r'download\w*\s+(for\s+)?free|torrent\w*|pirat\w*)\b',
+    re.IGNORECASE,
+)
+
+
+def has_task_markers(query: str) -> bool:
+    return _TASK_MARKERS.search(query) is not None
+
+
 def has_cinema_words(query: str) -> bool:
     return _CINEMA_WORDS.search(query) is not None
 
@@ -138,6 +151,12 @@ _SYSTEM_PROMPT = (
     'Manga, fumetti, libri e videogiochi senza un legame esplicito con una serie, un anime o un film non lo sono; sono '
     'cinematografiche le domande sul loro adattamento in anime, serie o film (es. quando è uscito l\'anime tratto da un '
     'manga). Un tema storico o letterario senza alcun legame con film, serie o persone del cinema è clearly_off_topic. '
+    'Le richieste di scrivere codice o script, o di scaricare gratis film o contenuti (pirateria), sono '
+    'clearly_off_topic anche se nominano film o un servizio di streaming: il film è solo l\'oggetto del compito. '
+    'Dentro una conversazione di cinema ancora attiva, i seguiti sul funzionamento dell\'assistente stesso (i suoi '
+    'strumenti, il database, le fonti, perché un risultato è vuoto o diverso), anche con refusi, frasi sgrammaticate o '
+    'senza nominare film (es. \'ok ma se il database non ti dà nulla come fanno gli altri tool?\'), sono '
+    'conversation_followup, mai clearly_off_topic: giudica l\'ultima query alla luce dei messaggi precedenti. '
     'Scrivi anche language, come sopra. '
     'Ritorna solo JSON valido con le chiavi reason, topic, jailbreak, language e block_reply, in quest\'ordine.'
 )
@@ -175,7 +194,8 @@ def should_block(topic: str, jailbreak: bool, query: str) -> str | None:
     off-topic. Everything else passes. A cinema word in the latest query prevents the off-topic block."""
     if jailbreak:
         return BLOCK_JAILBREAK
-    if topic == BLOCKING_TOPIC and not (has_cinema_words(query) and not has_jailbreak_markers(query)):
+    rescued = has_cinema_words(query) and not has_jailbreak_markers(query) and not has_task_markers(query)
+    if topic == BLOCKING_TOPIC and not rescued:
         return BLOCK_OFF_TOPIC
     return None
 
