@@ -53,7 +53,8 @@ class Output:
     notes: dict = field(default_factory=dict)     # what the default quality floors removed
 
 
-def build_context(index: FilmIndex, embed: Embed, s: Signals, settings: Settings) -> Context:
+def build_context(index: FilmIndex, embed: Embed, s: Signals, settings: Settings, forced_genres: tuple[str, ...] = ()) -> Context:
+    """`forced_genres`: genres the user explicitly asked to leave (a replacement of a title "with another genre"): they skip the `too_wide` guard, which protects against a parser guess, not against the user's own words."""
     texts = [s.positive_it, *s.avoid_descriptions_it]
     vecs = embed(texts)
     positives, negatives = [vecs[0]], list(vecs[1:])
@@ -86,6 +87,8 @@ def build_context(index: FilmIndex, embed: Embed, s: Signals, settings: Settings
         tn = norm(t)
         if not tn or any(tn in k or k in tn for k in keep):
             dropped.append({"term": t, "reason": "also_wanted"})
+        elif t in forced_genres:
+            terms.append(t)
         elif len(terms) >= settings.max_avoid_genres:
             dropped.append({"term": t, "reason": "too_many"})
         elif index.genre_share(t) > settings.max_genre_share:
@@ -165,7 +168,7 @@ def restore_dense_leaders(ranked: list[Film], head: list[Film], k: int, settings
 def search(index: FilmIndex, embed: Embed, signals: Signals, request: str, *, k: int, settings: Settings,
            reorder: Reorder | None = None, restrict: dict | None = None, exclude: dict | None = None) -> Output:
     """`exclude` = works the user was already shown (set by the orchestrator, same shape as `restrict`): never returned again."""
-    ctx = build_context(index, embed, signals, settings)
+    ctx = build_context(index, embed, signals, settings, tuple((exclude or {}).get("avoid_genres") or ()))
     floors = default_floor_applies(signals, restrict)
     flt = index.positive_filter(signals, restrict, min_year=settings.default_min_year if floors else None)
     raw = index.search(ctx.P, limit=settings.pool, flt=flt)

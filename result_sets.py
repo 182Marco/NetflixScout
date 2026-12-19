@@ -93,10 +93,23 @@ def _cinema_sets(arguments: Any, result: dict[str, Any]) -> list[tuple[str, str 
     return out
 
 
+def _avoided_countries(result: dict[str, Any]) -> list[str]:
+    """The hard country exclusions the RAG search carried, read from its trace (`signals.avoid_countries`); [] when none."""
+    for step in result.get("trace") or []:
+        data = step.get("data") if isinstance(step, dict) else None
+        signals = data.get("signals") if isinstance(data, dict) else None
+        if isinstance(signals, dict):
+            found = signals.get("avoid_countries") or (signals.get("filters") or {}).get("avoid_countries")
+            if isinstance(found, list) and found:
+                return [str(c) for c in found if str(c).strip()]
+    return []
+
+
 def _film_rag_sets(result: dict[str, Any]) -> list[tuple[str, str | None, list[ResultItem]]]:
     rows = _rows((result.get("metadata") or {}).get("films"))
     items = [it for i, r in enumerate(rows[:MAX_ITEMS], start=1)
-             if (it := _item(i, r, imdb_id=_text(r.get("imdb_id")), director=_first(r.get("directors")), country=_joined(r.get("countries"))))]
+             if (it := _item(i, r, imdb_id=_text(r.get("imdb_id")), director=_first(r.get("directors")), country=_joined(r.get("countries")),
+                                   genres=_joined(r.get("genres"))))]
     return [("movie", None, items)] if items else []
 
 
@@ -143,7 +156,8 @@ def extract_result_sets(calls: list[dict[str, Any]], *, turn_index: int = 1) -> 
         operation = arguments.get("operation") if isinstance(arguments, dict) else None
         for kind, _unused, items in found:
             sets.append(ResultSet(set_id=f"T{turn_index}.{len(sets) + 1}", kind=kind, source_tool=str(tool), operation=operation if isinstance(operation, str) else None,
-                                  filters=_filters(arguments), items=items))
+                                  filters={**_filters(arguments), **({"avoid_countries": avoided} if (avoided := _avoided_countries(result)) and tool in RESTRICTABLE_TOOLS else {})},
+                                  items=items))
     return sets
 
 
@@ -177,7 +191,8 @@ def sets_block(queue: list[ResultSet]) -> str:
 # ---- the planner's `scope` ---------------------------------------------------------------------------------------------------------
 STRICT_SUBSET = "strict_subset"
 SEED_EXPANSION = "seed_expansion"
-SCOPE_MODES = (STRICT_SUBSET, SEED_EXPANSION)
+REPLACE = "replace"
+SCOPE_MODES = (STRICT_SUBSET, SEED_EXPANSION, REPLACE)
 # Simple criteria the code can evaluate on the metadata already in the items (a closed list: the planner never writes code or SQL).
 FILTER_FIELDS = {"year": int, "original_language": str, "country": str, "director": str}
 FILTER_OPS = ("eq", "ne", "gt", "gte", "lt", "lte")
@@ -194,6 +209,9 @@ SCOPE_RULE = (
     "(3) NESSUNO scope quando l'utente vuole ciò che l'elenco NON ha: più titoli di quelli elencati («dimmene almeno 10», «dimmene altri 5», «ne voglio altri», «ce ne sono altri?»), un titolo che manca o una versione diversa "
     "(«mi hai proposto X vecchio e non quello con Al Pacino», «non c'è Heat», «perché manca Casinò?»), una lista più lunga o diversa, una lamentela su cosa l'elenco non contiene. "
     "Una protesta o una richiesta di aggiungere NON è una selezione dentro l'elenco: è una nuova ricerca, e in standalone_query riporta il titolo o il vincolo che l'utente dice mancare. "
+    "(2b) mode replace: l'utente chiede di SOSTITUIRE uno o più elementi dell'elenco con altri («sostituisci il terzo con un altro genere», «cambiami il secondo, è una commedia»): "
+    "picks = i numeri degli elementi da sostituire (obbligatori), nessun filter; è una nuova ricerca di UN titolo per ogni posto, che esclude il genere degli elementi tolti e "
+    "eredita le esclusioni dell'elenco (per esempio i paesi evitati). "
     "set_id è l'identificativo COMPLETO di uno di quelli elencati sopra (per esempio T1.1), mai un altro e mai scritto a memoria. "
     "Senza riferimento agli elenchi non scrivere scope."
 )
@@ -258,6 +276,8 @@ def parse_scope(payload: Any, queue: list[ResultSet]) -> tuple[Scope | None, str
     if not isinstance(picks_raw, list) or not all(isinstance(p, int) and not isinstance(p, bool) and p in numbers for p in picks_raw):
         return None, "invalid_picks"
     picks = tuple(dict.fromkeys(picks_raw))
+    if raw["mode"] == REPLACE and not picks_raw:
+        return None, "invalid_picks"          # nothing to replace: a replacement without a position is a plain new search
     flt = _parse_filter(raw.get("filter")) if raw["mode"] == STRICT_SUBSET else None
     return Scope(raw["mode"], target.set_id, picks, flt), None
 
@@ -469,3 +489,38 @@ def seed_block(scope: Scope, seeds: tuple[ResultItem, ...]) -> str:
         return ""
     return ("Punto di partenza della ricerca: " + "; ".join(f"{it.n}. {it.title}" + (f" ({it.year})" if it.year else "") for it in seeds)
             + ". Sono titoli che l'utente ha già visto nell'elenco: non riproporli come risultati nuovi (salvo richiesta esplicita), e non dire che sono «simili a sé stessi».")
+
+
+# ---- replace: one or more items of the list are swapped for others ------------------------------------------------------------------------
+def replace_constraints(scope: Scope, queue: list[ResultSet]) -> dict[str, Any]:
+    """The negative constraints a replacement carries into the new search (`exclude_works`, same payload as `exclude_payload`): the genres of the items
+    being replaced (their own, as the source wrote them; the user asked for something different) and the countries the list's search already excluded.
+    Empty when the list has none of either. Pure."""
+    source = next((rs for rs in queue if rs.set_id == scope.set_id), None)
+    if source is None or scope.mode != REPLACE:
+        return {}
+    genres: list[str] = []
+    for it in source.items:
+        if it.n in scope.picks:
+            for g in (it.genres or "").split(";"):
+                g = g.strip().lower()
+                if g and g not in genres:
+                    genres.append(g)
+    countries = [str(c) for c in source.filters.get("avoid_countries") or [] if str(c).strip()]
+    return {**({"avoid_genres": genres} if genres else {}), **({"avoid_countries": countries} if countries else {})}
+
+
+def replace_block(scope: Scope, queue: list[ResultSet], constraints: dict[str, Any]) -> str:
+    """Text for the final answer under `replace`: which places are swapped, what the search left out, and that the other places stay."""
+    source = next((rs for rs in queue if rs.set_id == scope.set_id), None)
+    if source is None:
+        return ""
+    gone = [it for it in source.items if it.n in scope.picks]
+    parts = ["Sostituzione richiesta: togli " + "; ".join(f"{it.n}. {it.title}" + (f" ({it.year})" if it.year else "") for it in gone)
+             + " e metti al suo posto un titolo NUOVO dei risultati di questa ricerca; gli altri elementi dell'elenco restano com'erano, nello stesso ordine."]
+    if constraints.get("avoid_genres"):
+        parts.append("La ricerca ha escluso i generi: " + ", ".join(constraints["avoid_genres"]) + ".")
+    if constraints.get("avoid_countries"):
+        parts.append("La ricerca ha mantenuto l'esclusione dei paesi: " + ", ".join(constraints["avoid_countries"]) + ".")
+    parts.append("Se i risultati non hanno un titolo che rispetta questi vincoli, dillo: non reintrodurre un titolo escluso e non proporre uno dello stesso genere.")
+    return " ".join(parts)

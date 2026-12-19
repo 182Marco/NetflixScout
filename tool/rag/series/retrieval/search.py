@@ -52,6 +52,23 @@ def _resolve_series(index: SeriesIndex, sg: SeriesSignals) -> tuple[list[str] | 
 Reorder = Callable[[str, SeriesSignals, list[Item]], list[int]]
 
 
+SHORT_RUN_EPISODES = 13
+
+
+def _short_run(items: list[Item], limit: int, notes: dict) -> list[Item]:
+    """The payload has no indexed episode count, only the page's declared one (a string, ~37% of series): a declared count above `limit` is removed,
+    a missing one is kept but ranked after the miniseries and the declared-short ones (never claimed to be short; note `episode_count_unknown`)."""
+    over = [i for i in items if i.declared_episodes is not None and i.declared_episodes > limit]
+    rest = [i for i in items if i not in over]
+    def rank(i: Item) -> int:
+        if i.declared_episodes is not None or i.subtype == "miniseries":
+            return 0
+        return 1
+    rest.sort(key=rank)           # stable: similarity order inside each group
+    notes["episode_limit"] = {"max_episodes": limit, "removed": len(over), "unknown_count": sum(1 for i in rest if rank(i))}
+    return rest
+
+
 def default_floor_applies(sg: SeriesSignals, restrict: dict | None) -> bool:
     """The default floors apply to a description search of series or TV films; not to old works, a year, a person, a confined list or a named series."""
     return sg.level in ("series", "tv_movie") and not (restrict or sg.historical_ok or sg.year_from is not None or sg.year_to is not None or sg.cast_names or sg.creator_names
@@ -77,6 +94,10 @@ def search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, setti
 def _search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, settings: Settings, reorder: Reorder | None, request: str,
             restrict: dict | None, exclude: dict | None = None) -> Output:
     notes: dict = {}
+    inherited = [c for c in (exclude or {}).get("avoid_countries") or [] if c not in sg.avoid_countries]
+    if inherited:                  # a replacement keeps the country exclusions the list already had (`result_sets.replace_constraints`)
+        sg = sg.model_copy(update={"avoid_countries": [*sg.avoid_countries, *inherited]})
+        notes["inherited_avoid_countries"] = inherited
     if sg.rare_terms and request:
         kept_terms, dropped_terms = verified_rare_terms(sg.rare_terms, request)
         if dropped_terms:         # not words of the user's request (e.g. a translation): never a hard filter; the caller's signals stay as the parser wrote them
@@ -140,6 +161,8 @@ def _search(index: SeriesIndex, embed: Embed, sg: SeriesSignals, *, k: int, sett
     cited = {norm(t) for t in [*sg.avoid_titles, *sg.like_titles] if norm(t)}
     kept = [it for it in raw if it.record_id not in seed_ids and it.series_id not in seed_ids
             and not ({norm(it.title), base_title_norm(it.title), norm(it.series_title), base_title_norm(it.series_title), norm(it.original_title or "")} & cited)]
+    if (sg.short_run or sg.max_episodes) and sg.level == "series":
+        kept = _short_run(kept, sg.max_episodes or SHORT_RUN_EPISODES, notes)
     if exclude and sg.level in ("series", "tv_movie"):    # works the user was already shown
         shown = [it for it in kept if in_restriction(it, exclude)]
         if shown:

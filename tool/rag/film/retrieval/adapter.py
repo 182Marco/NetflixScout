@@ -51,7 +51,7 @@ def film_facts(f: Film, position: int, *, with_imdb_id: bool = False) -> dict[st
     planner passes it to `cinema_sql` or `omdb_search` instead of searching the title again; the answer never states it."""
     facts = {"n": position, "imdb_id": f.imdb_id if with_imdb_id else None, "title": f.title, "original_title": f.original_title if f.original_title and f.original_title != f.title else None,
              "year": f.year, "directors": f.directors[:3], "cast": f.cast[:5], "countries": f.countries[:3],
-             "duration_minutes": f.duration_minutes, "not_verified_as_a_film": True if f.unverified else None}
+             "genres": f.genres[:4], "duration_minutes": f.duration_minutes, "not_verified_as_a_film": True if f.unverified else None}
     return {k: v for k, v in facts.items() if v not in (None, [], "")}
 
 
@@ -93,6 +93,11 @@ def run_film_index(*, config: dict, query: str, query_hint: str | None = None, r
     if k_bounds and signals.requested_count:
         k = max(int(k_bounds.get("min") or 1), min(int(signals.requested_count), int(k_bounds.get("max") or signals.requested_count)))
         notes["k_from_request"] = k
+    inherited = exclude or {}   # a replacement carries the genres of the replaced title and the countries the list already excluded (`result_sets.replace_constraints`)
+    if inherited.get("avoid_genres") or inherited.get("avoid_countries"):
+        signals.avoid_genres_it = list(dict.fromkeys([*signals.avoid_genres_it, *inherited.get("avoid_genres", [])]))
+        signals.avoid_countries = list(dict.fromkeys([*signals.avoid_countries, *inherited.get("avoid_countries", [])]))
+        notes["inherited_exclusions"] = {k: inherited[k] for k in ("avoid_genres", "avoid_countries") if inherited.get(k)}
     embed = make_embed(config["embedding"]["model"], config["embedding"].get("dimensions"))
     rr = fi.get("rerank") or {}
     reorder = make_reorder(rr) if rr.get("enabled", True) else None

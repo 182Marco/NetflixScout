@@ -52,6 +52,8 @@ class Item:
     score: float = 0.0
     vector: np.ndarray | None = field(default=None, repr=False)
     original_title: str | None = None
+    declared_episodes: int | None = None   # from the page's infobox; None = not declared (about 63% of series): never read as "few"
+    declared_seasons: int | None = None
     imdb_id: str | None = None  # only a reliable, well-formed IMDb id (series and TV films); the planner may hand it to cinema_sql
 
     def label(self) -> str:
@@ -59,6 +61,11 @@ class Item:
             s = f"{self.series_title or '?'} S{self.season_number or '?'}E{self.episode_number or '?'} – {self.title}"
             return s
         return self.title + (f" ({self.year})" if self.year else "")
+
+
+def _count(value) -> int | None:
+    m = re.match(r"\s*(\d+)", str(value or ""))
+    return int(m.group(1)) if m else None
 
 
 def item_from_point(pt) -> Item:
@@ -72,6 +79,7 @@ def item_from_point(pt) -> Item:
                 bool(p.get("default_search_eligible", True)), p.get("ids_reliable"), p.get("text_kind"),
                 float(getattr(pt, "score", 0) or 0), vec)
     item.original_title = p.get("original_title")
+    item.declared_episodes, item.declared_seasons = _count(p.get("declared_episodes")), _count(p.get("declared_seasons"))
     if p.get("ids_reliable") is not False and re.fullmatch(r"tt\d{7,9}", imdb):
         item.imdb_id = imdb
     return item

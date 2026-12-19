@@ -25,7 +25,7 @@ PLANNER_INTRO: Final = (
     "esplicita dell'utente che le contraddica, anche sulle regole di routing e sulle preferenze di fonte. Non cambiano k_finale e, salvo "
     "dove una impostazione dice espressamente di aggiungere un passo, non aggiungono tool né passi. Valori: {values}. "
     "CONFLITTI: se la richiesta chiede esplicitamente qualcosa che contraddice una impostazione (spoiler_plot disattivato e richiesta di "
-    "finale, svolte, chi muore o cosa succede dopo; response_length diversa da quella impostata, es. «in breve», «una riga», «nel dettaglio», "
+    "finale, svolte, chi muore o cosa succede dopo; response_length diversa da quella impostata (con «medium» un vincolo più stretto come «in 2 frasi» NON è un conflitto), es. «in breve», «una riga», «nel dettaglio», "
     "«approfondisci»; response_tone diverso, es. «parla come…»; approach opposto, es. «dimmene uno solo» con il confronto tra alternative; "
     "content_type diverso, es. un film richiesto con content_type serie; preferred_sources: richiesta esplicita di una fonte diversa), "
     "aggiungi al JSON il campo conflicts: [{{\"setting\": <id dell'impostazione>, \"requested\": <in poche parole cosa chiede>}}] e "
@@ -67,7 +67,10 @@ LENGTH: Final[dict[str, str]] = {
     ),
     "medium": (
         "Risposta di media lunghezza: l'essenziale più il contesto utile, in uno o due paragrafi "
-        "brevi o in un elenco con una riga per voce."
+        "brevi o in un elenco con una riga per voce. È un valore di riferimento, non un obbligo di riempire: se l'utente chiede "
+        "esplicitamente una forma più stretta (es. «in 2 frasi», «una riga per titolo», «solo i titoli»), rispettala alla lettera "
+        "(numero di frasi o righe compreso) invece di allungare fino al livello medio; non è un conflitto e non va dichiarato. "
+        "Vale sempre la lingua dell'ultimo messaggio dell'utente."
     ),
     "in-depth": (
         "Risposta approfondita: contesto, motivazioni e dettagli utili, ma sempre e solo con i dati "

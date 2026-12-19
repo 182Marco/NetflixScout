@@ -34,6 +34,8 @@ class SeriesSignals(BaseModel):
     contradictory: bool = False
     contradiction_note: str = ""
     requested_count: int | None = None
+    short_run: bool = Field(default=False, description="true when the user wants few episodes / a miniseries / 'si finisce presto' / 'poche puntate'")
+    max_episodes: int | None = Field(default=None, description="an explicit ceiling of episodes the user states ('al massimo 10 episodi'); null otherwise")
 
 
 INSTRUCTIONS = """You are the query parser of a TV-series search engine over Italian Wikipedia (series, seasons, single episodes with their plots, TV movies).
@@ -50,6 +52,7 @@ The user writes in any language; write the Italian fields in Italian. Fill the s
   avoid_countries ["Stati Uniti"]; "europee" -> countries. historical_ok=true only for old/classic series or a named era; otherwise false.
 - Cited references ("tipo Dark o Severance", "simile a X", "stile di X", "atmosfere di X") go in like_titles with the title as the user wrote it, even inside a request that also asks for films.
 - year/countries/cast_names/creator_names/subtypes only when explicit. rare_terms: ONLY single Italian words that the user states verbatim and that must appear in the plot (a character name, a place, an object); never a phrase, never a theme, never a translation; empty for thematic requests (most requests).
+- "poche puntate", "pochi episodi", "miniserie", "da finire in un weekend" -> short_run=true; "al massimo N episodi" -> max_episodes=N (and short_run=true). Never part of positive_it.
 - contradictory=true only if two demands cannot both be met by any series.
 Return JSON only."""
 

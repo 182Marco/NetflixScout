@@ -11,7 +11,7 @@ from openai import OpenAI
 
 from answer_stream import AnswerFieldStream
 from clock import clock_rule
-from result_sets import BLOCKED_BY_SCOPE, exclude_payload, shown_block, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
+from result_sets import BLOCKED_BY_SCOPE, REPLACE, replace_block, replace_constraints, exclude_payload, shown_block, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
 
 from wikipedia_identity import WIKIPEDIA_TOOL, with_known_identity
 from turn import (
@@ -1100,6 +1100,11 @@ class LLMOrchestrator:
         seed_kind = scope_source.kind if scope_source and seeds else ""
         if seeds:
             scope_text = seed_block(scope, seeds)
+        # replace: a new search for the swapped places, carrying the genres of the replaced items and the exclusions the list already had
+        replacing = replace_constraints(scope, result_sets or []) if scope and scope.mode == REPLACE else {}
+        replace_kind = scope_source.kind if scope_source and replacing else ""
+        if scope and scope.mode == REPLACE:
+            scope_text = replace_block(scope, result_sets or [], replacing)
         shown_kinds: set[str] = set()      # kinds of earlier lists a new search left out (see `TOOL_PARAM_EXCLUDE`)
         conflicts: list[dict[str, str]] = list(plan.conflicts)
         standalone_query = plan.standalone_query
@@ -1223,7 +1228,7 @@ class LLMOrchestrator:
                         **({TOOL_PARAM_RESTRICT_TO: restrict_payload(allowed)} if allowed is not None and current.tool in RESTRICTABLE_TOOLS else {}),
                         **({TOOL_PARAM_SEEDS: seed_payload(seeds)} if seeds and RESTRICTABLE_TOOLS.get(current.tool) == seed_kind else {}),
                         # a NEW search never repeats what the user was already shown (not under strict_subset, which is about that very list)
-                        **({TOOL_PARAM_EXCLUDE: shown} if shown else {})},
+                        **({TOOL_PARAM_EXCLUDE: {**shown, **(replacing if RESTRICTABLE_TOOLS.get(current.tool) == replace_kind else {})}} if shown else {})},
                 conversation_history=conversation_history,
             )
             tool_result = self._enrich(current.tool, {**tool_result, "turn_id": turn_id})

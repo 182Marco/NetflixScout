@@ -134,6 +134,7 @@ class ResultItem(BaseModel):
     original_language: str | None = None
     director: str | None = None
     country: str | None = None
+    genres: str | None = None   # "A; B" as the source gave them (film index): lets a replacement exclude the genre of the replaced title
 
 
 class ResultSet(BaseModel):
