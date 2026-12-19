@@ -2,7 +2,7 @@
 # fastapi 0.162 telemetry breaks with opentelemetry-api 1.46 (newer, resolved by pip inside the image).
 # requirements.txt is unchanged.
 opentelemetry-api==1.45.3
-opentelemetry-exporter-otlp-common==0.66b0
+opentelemetry-exporter-otlp-common==0.67b1
 opentelemetry-exporter-otlp-proto-common==1.45.0
 opentelemetry-exporter-otlp-proto-grpc==1.45.0
 opentelemetry-proto==1.45.0
