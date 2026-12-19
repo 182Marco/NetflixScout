@@ -516,22 +516,51 @@ def replace_k(scope: Scope) -> int:
     return len(scope.picks) + 1
 
 
+def same_work(a: ResultItem, b: ResultItem) -> bool:
+    """The same work: equal IMDb ids, or a shared normalised title (Italian or original) with years that agree (within one; a missing year does not contradict).
+    The TMDb id alone is not enough (film and series ids overlap). Pure."""
+    if a.imdb_id and b.imdb_id:
+        return a.imdb_id == b.imdb_id
+    names = lambda it: {n for n in (_norm(it.title), _norm(it.original_title or "")) if n}
+    if not names(a) & names(b):
+        return False
+    return a.year is None or b.year is None or abs(a.year - b.year) <= 1
+
+
 def merge_replaced(queue: list[ResultSet], new_sets: list[ResultSet], scope: dict[str, Any] | None) -> list[ResultSet]:
-    """After a `replace` turn the list the user holds is the old one with the picked places swapped: the new titles take the places in order, the others keep
-    theirs (same numbers), and the spare is dropped. That merged list replaces the raw search result in the queue (a later «il 2°» then means what the user sees);
-    the old list stays in the queue, so every title of it, the replaced ones included, is still excluded from new searches. Without a usable source or a new list
-    of the same kind, `new_sets` is returned unchanged. Pure."""
+    """After a `replace` turn the list the user holds is the old one with the picked places swapped (pure). The new titles take the places in order; a title that
+    is one of the removed ones, or one that is already in the list, is never taken (it is skipped before the places are filled, so the spare can fill in). A place
+    with no valid new title stays VACANT: it is not refilled with the removed title, the other places keep their numbers. The removed works are recorded in
+    `removed` (chained from the source list) for the output filter. The old list stays in the queue, so every title of it is still excluded from new searches.
+    Without a replace scope or a source list, `new_sets` is returned unchanged; with a source list but no new list of the same kind (nothing found, tool failed)
+    the merged list is the survivors alone."""
     if not scope or scope.get("mode") != REPLACE:
         return new_sets
     source = next((rs for rs in queue if rs.set_id == scope.get("set_id")), None)
-    picks = [int(p) for p in scope.get("picks") or []]
-    fresh = next((rs for rs in new_sets if source is not None and rs.kind == source.kind and rs.source_tool == source.source_tool), None)
-    if source is None or fresh is None or not picks:
+    picks = sorted({int(p) for p in scope.get("picks") or []})
+    if source is None or not picks:
         return new_sets
-    swapped = {n: it for n, it in zip(sorted(picks), fresh.items)}
-    items = [(swapped.get(it.n) and swapped[it.n].model_copy(update={"n": it.n})) or it for it in source.items if it.n not in picks or it.n in swapped]
-    merged = fresh.model_copy(update={"items": items, "filters": {**source.filters, **fresh.filters}})
-    return [merged if rs is fresh else rs for rs in new_sets]
+    fresh = next((rs for rs in new_sets if rs.kind == source.kind and rs.source_tool == source.source_tool), None)
+    gone = [it for it in source.items if it.n in picks]
+    kept = [it for it in source.items if it.n not in picks]
+    usable = [it for it in (fresh.items if fresh else []) if not any(same_work(it, other) for other in [*gone, *source.removed, *kept])]
+    swapped = {n: it.model_copy(update={"n": n}) for n, it in zip(picks, usable)}
+    items = sorted([*kept, *swapped.values()], key=lambda it: it.n)
+    merged = ResultSet(set_id=fresh.set_id if fresh else f"T{next_turn_index(queue)}.1", kind=source.kind, source_tool=source.source_tool, operation=source.operation,
+                       filters={**source.filters, **(fresh.filters if fresh else {})}, items=items, removed=[*source.removed, *gone])
+    return [merged if rs is fresh else rs for rs in new_sets] if fresh else [merged, *new_sets]
+
+
+def without_removed(records: dict[str, dict[str, Any]], queue: list[ResultSet]) -> dict[str, dict[str, Any]]:
+    """The output filter: the card records of a turn minus the works the user replaced out of a list (see `ResultSet.removed`). Cards come from tool results, so a
+    removed title that a search or a poster lookup returned again can never reach `Risultati`. Pure; a record that is not a TMDb card is kept."""
+    removed = [it for rs in queue for it in rs.removed]
+    if not removed:
+        return records
+    def card(record: dict[str, Any]) -> ResultItem | None:
+        title = record.get("title")
+        return ResultItem(n=0, title=title, original_title=_text(record.get("original_title")), year=_year(record.get("release_date")), imdb_id=_text(record.get("imdb_id"))) if isinstance(title, str) and title.strip() else None
+    return {k: v for k, v in records.items() if (c := card(v)) is None or not any(same_work(c, r) for r in removed)}
 
 
 def replace_block(scope: Scope, queue: list[ResultSet], constraints: dict[str, Any]) -> str:
@@ -546,7 +575,10 @@ def replace_block(scope: Scope, queue: list[ResultSet], constraints: dict[str, A
         parts.append("La ricerca ha escluso i generi: " + ", ".join(constraints["avoid_genres"]) + ".")
     if constraints.get("avoid_countries"):
         parts.append("La ricerca ha mantenuto l'esclusione dei paesi: " + ", ".join(constraints["avoid_countries"]) + ".")
+    kept = [it for it in source.items if it.n not in scope.picks]
+    parts.append("Elenco attivo che resta: " + ("; ".join(f"{it.n}. {it.title}" + (f" ({it.year})" if it.year else "") for it in kept) or "nessun altro titolo") + ". "
+                 "I titoli tolti non vanno più nominati né come risultati né come «mantenuti»; il testo e le schede parlano dello stesso elenco.")
     parts.append(f"I risultati sono {len(scope.picks) + 1}: i primi {len(scope.picks)} coprono i posti, l'ultimo serve solo se uno dei primi non rispetta i vincoli della richiesta "
                  "(anno, genere, paese). Se un titolo che resta nell'elenco non rispetta i vincoli posti in questo turno, dillo e dì che esce dall'elenco attivo. "
-                 "Se non c'è un titolo valido per ogni posto, dillo: non reintrodurre un titolo escluso e non proporne uno dello stesso genere.")
+                 "Se non c'è un titolo valido per ogni posto, dì chiaramente che quel posto resta vacante e che non c'è un sostituto conforme, lasciando intatti gli altri: non reintrodurre un titolo escluso e non proporne uno dello stesso genere.")
     return " ".join(parts)

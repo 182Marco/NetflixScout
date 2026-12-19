@@ -147,3 +147,78 @@ def test_the_old_list_stays_in_the_queue_so_replaced_titles_remain_excluded():
     new = extract_result_sets([{"tool": "rag_search", "arguments": {}, "result": {"metadata": {"films": [{"n": 1, "title": "Nuovo", "year": 2001}]}}}], turn_index=2)
     queue = push_sets(queue, merge_replaced(queue, new, {"mode": "replace", "set_id": "T1.1", "picks": [2]}))
     assert {t["title"] for t in exclude_payload(queue, "movie")["titles"]} >= {"Due", "Nuovo", "Uno", "Tre"}
+
+
+# ---- the replacement invariant: the removed work never comes back; the survivors stay -----------------------------------------------------------
+from result_sets import same_work, without_removed  # noqa: E402
+from turn import ResultItem, STEP_TMDB_CALLS, TraceStep, TurnResult  # noqa: E402
+
+
+def _new(*films):
+    return extract_result_sets([{"tool": "rag_search", "arguments": {}, "result": {"metadata": {"films": [dict(n=i, **f) for i, f in enumerate(films, start=1)]}}}], turn_index=2)
+
+
+SCOPE = {"mode": "replace", "set_id": "T1.1", "picks": [2]}
+
+
+def test_a_valid_substitute_takes_the_place_and_the_removed_title_is_recorded():
+    queue = extract_result_sets([_films()])
+    [merged] = merge_replaced(queue, _new({"title": "Nuovo", "year": 2001}, {"title": "Scorta", "year": 2003}), SCOPE)
+    assert [(it.n, it.title) for it in merged.items] == [(1, "Uno"), (2, "Nuovo"), (3, "Tre")]
+    assert [it.title for it in merged.removed] == ["Due"]
+
+
+def test_an_out_of_constraint_substitute_leaves_the_place_vacant_and_the_survivors_intact():
+    queue = extract_result_sets([_films()])
+    [merged] = merge_replaced(queue, [], SCOPE)          # the search found nothing: only the survivors remain
+    assert [(it.n, it.title) for it in merged.items] == [(1, "Uno"), (3, "Tre")]          # no Due, no renumbering
+    assert [it.title for it in merged.removed] == ["Due"]
+
+
+def test_the_removed_title_cannot_be_reinjected_as_the_substitute_or_the_spare():
+    queue = extract_result_sets([_films()])
+    # the search returns the removed film first (even under its original title / another year by one) and a duplicate of a survivor, then one valid title
+    new = _new({"title": "Due", "year": 2001}, {"title": "Uno", "year": 2000}, {"title": "Valido", "year": 2005})
+    [merged] = merge_replaced(queue, new, SCOPE)
+    assert [it.title for it in merged.items] == ["Uno", "Valido", "Tre"]
+    only_removed = merge_replaced(queue, _new({"title": "Due", "year": 2002}), SCOPE)[0]
+    assert [it.title for it in only_removed.items] == ["Uno", "Tre"]
+
+
+def test_removed_titles_chain_across_replacements():
+    queue = extract_result_sets([_films()])
+    [first] = merge_replaced(queue, _new({"title": "Nuovo", "year": 2001}), SCOPE)
+    queue = [*queue, first]
+    second = merge_replaced(queue, _new({"title": "Due", "year": 2001}, {"title": "Altro", "year": 2004}), {"mode": "replace", "set_id": first.set_id, "picks": [1]})[0]
+    assert [it.title for it in second.items] == ["Altro", "Nuovo", "Tre"] and {it.title for it in second.removed} == {"Due", "Uno"}
+
+
+def test_same_work_uses_imdb_ids_or_titles_with_compatible_years():
+    a = ResultItem(n=1, title="Due", year=2001, imdb_id="tt2")
+    assert same_work(a, ResultItem(n=1, title="Altro nome", imdb_id="tt2"))
+    assert not same_work(a, ResultItem(n=1, title="Due", year=2001, imdb_id="tt9"))
+    assert same_work(ResultItem(n=1, title="Due", year=2001), ResultItem(n=1, title="x", original_title="Due", year=2002))
+    assert not same_work(ResultItem(n=1, title="Due", year=1950), ResultItem(n=1, title="Due", year=2001))
+    assert same_work(ResultItem(n=1, title="Due"), ResultItem(n=1, title="due", year=2001))
+
+
+def test_the_cards_never_include_a_removed_title_and_match_the_active_list():
+    from web_lists import attach_lists
+    queue = extract_result_sets([_films()])
+    for it, name in zip(queue[0].items, ("Aurora", "Tempesta", "Orizzonte")):
+        it.title = name
+    [merged] = merge_replaced(queue, _new({"title": "Valido", "year": 2005}), SCOPE)
+    cards = [{"id": i, "media_type": "movie", "title": t, "original_title": t, "release_date": f"{y}-01-01", "overview": "x", "vote_average": 5, "original_language": "it", "poster_path": None}
+             for i, (t, y) in enumerate([("Aurora", 2000), ("Tempesta", 2001), ("Valido", 2005), ("Orizzonte", 2002)], start=1)]
+    turn = TurnResult(query="q", language="it", blocked=False, answer="Ora hai Aurora, Valido e Orizzonte.", steps=[TraceStep(kind=STEP_TMDB_CALLS, title="t", data={"calls": [], "attributions": [], "items": cards})],
+                      result_sets=[*queue, merged])
+    shown = [item["title"] for lst in attach_lists({}, turn)["lists"] for item in lst["items"]]
+    assert "Tempesta" not in shown and set(shown) == {"Aurora", "Valido", "Orizzonte"}
+    kept = without_removed({"a": cards[1], "b": cards[0]}, [merged])
+    assert list(kept) == ["b"] and without_removed({"a": cards[1]}, queue) == {"a": cards[1]}      # no replacement, no filtering
+
+
+def test_the_replacement_block_names_the_survivors_the_vacancy_rule_and_forbids_the_removed():
+    queue = extract_result_sets([_films()])
+    text = replace_block(Scope(REPLACE, "T1.1", (2,)), queue, {})
+    assert "1. Uno" in text and "3. Tre" in text and "vacante" in text and "mantenuti" in text

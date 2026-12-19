@@ -146,6 +146,7 @@ class ResultSet(BaseModel):
     operation: str | None = None
     filters: dict[str, Any] = Field(default_factory=dict)
     items: list[ResultItem] = Field(default_factory=list)
+    removed: list[ResultItem] = Field(default_factory=list)   # works the user replaced out of this list (chained across replacements): never shown again as results or cards
 
 
 def tool_outcome(status: str, reason: str | None = None) -> dict[str, str | None]:

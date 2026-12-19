@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from result_sets import without_removed
 from turn import TurnResult
 
 from .hydrate.hydrate_lists import hydrate_lists
@@ -34,7 +35,7 @@ def _model_refs(turn: TurnResult) -> list[ListRef]:
 def _build_lists(turn: TurnResult) -> list[dict[str, Any]]:
     if turn.blocked or not turn.answer:
         return []
-    index = index_steps(turn.steps)
+    index = without_removed(index_steps(turn.steps), turn.result_sets)   # a work the user replaced out of a list never gets a card
     if not index:
         return []
     selected = select_refs(_model_refs(turn), turn.answer, index)
