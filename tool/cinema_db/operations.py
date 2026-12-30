@@ -10,6 +10,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from turn import split_title
+
 from . import queries as Q
 from .constants import IDS_FOR_FIRST, MAX_LIMIT, ML_MIN_RATINGS, RANKING_DEFAULT_LIMIT, RANKING_MAX_LIMIT, SERIES_KINDS
 from .award_sql import normalize_award_equality
@@ -523,17 +525,13 @@ def sql(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
                         notes=["coverage"] + (["award_predicate_normalized"] if normalized else []) + (["limit"] if result.truncated else []))
 
 
-_TITLE_YEAR = re.compile(r"^(?P<title>.+?)\s*\((?P<year>\d{4})\)\s*$")
-
-
 def compare(request: CinemaSqlInput, session: Session, limit: int) -> OpResult:
     """2-5 works side by side. Each title is identified once (the only per-work cost); awards, ratings and external ids are then read for ALL of them with
     one `work_id IN (...)` query each, instead of the awards, ratings and card queries once per work."""
     resolved: list[dict[str, Any]] = []
     unresolved: list[dict[str, Any]] = []
     for text in request.titles or []:
-        m = _TITLE_YEAR.match(text.strip())
-        title, year = (m.group("title"), int(m.group("year"))) if m else (text.strip(), None)
+        title, year = split_title(text)
         res = _resolve_work(session, request.model_copy(update={"operation": "find_work", "titles": None, "title": title, "year": year}))  # identity levels come with the batch below
         if res.status == RESOLVED:
             resolved.append({"requested": text, **res.entity})

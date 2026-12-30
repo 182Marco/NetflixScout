@@ -149,6 +149,24 @@ class ResultSet(BaseModel):
     removed: list[ResultItem] = Field(default_factory=list)   # works the user replaced out of this list (chained across replacements): never shown again as results or cards
 
 
+_YEAR = r"(?:18|19|20)\d{2}"
+# A trailing disambiguator: a year, or a parenthesis that names the medium («(film)», «(film 1995)», «(TV series)»). Any other parenthesis is part of the title.
+_DISAMBIGUATOR = re.compile(
+    rf"\s*\((?:\s*{_YEAR}\s*|[^()]*\b(?:film|movie|serie|series|miniserie|miniseries|anime|cortometraggio|short|romanzo|novel)\b[^()]*)\)\s*$",
+    re.IGNORECASE,
+)
+
+
+def split_title(text: str) -> tuple[str, int | None]:
+    """A title as written in a list or an argument -> (the title without its disambiguators, the year they carry or None). Pure."""
+    name, year = text.strip(), None
+    while (match := _DISAMBIGUATOR.search(name)) and match.start() > 0:
+        found = re.search(_YEAR, match.group(0))
+        year = year or (int(found.group(0)) if found else None)
+        name = name[:match.start()].rstrip()
+    return name, year
+
+
 def tool_outcome(status: str, reason: str | None = None) -> dict[str, str | None]:
     return {"status": status, "reason": reason}
 

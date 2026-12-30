@@ -13,7 +13,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
-from turn import STEP_TMDB_CALLS, ResultItem, ResultSet
+from turn import STEP_TMDB_CALLS, ResultItem, ResultSet, split_title
 
 MAX_SETS = 4
 MAX_ITEMS = 50
@@ -288,20 +288,20 @@ def parse_scope(payload: Any, queue: list[ResultSet]) -> tuple[Scope | None, str
 # the kind they serve.
 RESTRICTABLE_TOOLS = {"rag_search": "movie", "series_rag_search": "series"}
 BLOCKED_BY_SCOPE = "blocked_by_scope"
-# Where each per-entity tool names the work it is about: argument keys that hold ONE title or id (lists are read separately).
-_TITLE_KEYS = {"title", "topic", "search_query"}
-_ID_KEYS = {"work_id": "work_id", "imdb_id": "imdb_id", "tmdb_id": "tmdb_id"}
-
-
 def _norm(text: str) -> str:
     folded = unicodedata.normalize("NFKD", text.replace("ß", "ss").replace("ẞ", "ss")).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", " ", folded).strip()
 
 
-def _same_title(ref: str, item: ResultItem) -> bool:
-    ref_n = _norm(ref)
+def _same_title(ref: str, year: int | None, item: ResultItem) -> bool:
+    """Titles are compared without disambiguators; two known years more than one apart are two different works."""
+    ref_name, ref_year = split_title(ref)
+    year = year or ref_year
+    if year and item.year and abs(year - item.year) > 1:
+        return False
+    ref_n = _norm(ref_name)
     for name in (item.title, item.original_title):
-        n = _norm(name) if name else ""
+        n = _norm(split_title(name)[0]) if name else ""
         if len(n) >= 3 and len(ref_n) >= 3 and (ref_n == n or f" {n} " in f" {ref_n} " or f" {ref_n} " in f" {n} "):
             return True
     return False
@@ -377,35 +377,36 @@ def scope_items(scope: Scope, queue: list[ResultSet]) -> ScopeItems:
     return ScopeItems(tuple(kept), source.kind, len(source.items), len(chosen), unknown, len(chosen) - len(kept) - unknown)
 
 
-def _references(tool: str, arguments: dict[str, Any]) -> list[dict[str, Any]] | None:
-    """The works a per-entity step is about, one dict per work (`title`/`work_id`/`imdb_id`/`tmdb_id`); None when the step names no work (a discovery step)."""
-    def one(source: dict[str, Any]) -> dict[str, Any]:
-        ref = {k: source[k] for k in ("work_id", "imdb_id", "tmdb_id") if source.get(k) is not None}
+_ID_KEYS = ("work_id", "imdb_id", "tmdb_id")
+
+
+def _references(arguments: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The works a step is about, one dict per work, from the argument contract every tool shares: a list in `requests` or `titles` (entries: a title or a
+    dict), else the arguments themselves; a work is named by `title`/`topic` (with `year`) or an id. None when some entry names no work (a discovery step)."""
+    listed = arguments.get("requests") or arguments.get("titles")
+    refs = []
+    for entry in listed if isinstance(listed, list) else [arguments]:
+        source = {"title": entry} if isinstance(entry, str) else entry if isinstance(entry, dict) else {}
+        ref = {k: source[k] for k in _ID_KEYS if source.get(k) is not None}
         title = next((source[k] for k in ("title", "topic") if isinstance(source.get(k), str) and source[k].strip()), None)
-        return {**ref, **({"title": title} if title else {})}
-    if tool == "tmdb_search":
-        refs = [one(r) for r in arguments.get("requests") or [] if isinstance(r, dict)]
-    elif tool == "omdb_search" and isinstance(arguments.get("titles"), list):
-        refs = [one(r) for r in arguments["titles"] if isinstance(r, dict)]
-    elif tool in ("cinema_sql", "omdb_search", "wikipedia_search", "tvmaze_search", "youtube_search", "wikidata_search"):
-        refs = [one(arguments)]
-    else:
-        return None
+        if title:
+            ref.update(title=title, year=_int(source.get("year")))
+        refs.append(ref)
     return refs if refs and all(refs) else None
 
 
 def check_scope_step(scope: Scope, allowed: ScopeItems, tool: str, arguments: dict[str, Any]) -> tuple[bool, str]:
-    """Whether a step may run under strict_subset: only a per-entity tool, naming works that are ALL in the allowed items (by id or title). Pure."""
+    """Whether a step may run under strict_subset: a RAG of the list's kind (it is confined), or a step naming works that are ALL in the allowed items. Pure."""
     if not allowed.items:
         return False, "empty_set"
     if tool in RESTRICTABLE_TOOLS:
         return (True, "") if RESTRICTABLE_TOOLS[tool] == allowed.kind else (False, "wrong_kind")
-    refs = _references(tool, arguments if isinstance(arguments, dict) else {})
+    refs = _references(arguments if isinstance(arguments, dict) else {})
     if refs is None:
         return False, "no_work_named"
     for ref in refs:
         if not any(
-            any(ref.get(k) is not None and ref[k] == getattr(it, k) for k in _ID_KEYS) or (ref.get("title") and _same_title(ref["title"], it))
+            any(ref.get(k) is not None and ref[k] == getattr(it, k) for k in _ID_KEYS) or (ref.get("title") and _same_title(ref["title"], ref.get("year"), it))
             for it in allowed.items
         ):
             return False, "outside_the_set"
