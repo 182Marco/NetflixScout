@@ -375,12 +375,13 @@ def _answer_language_rule(language: str | None) -> str:
 
 
 def _planner_language_rule(language: str | None) -> str:
-    """For the planner: the clarification question uses the language of the latest message."""
+    """For the planner: every text the user reads (rewritten query, parts, clarification) uses the language of the latest message."""
     if not language:
         return ""
     return (
-        f"L'ultimo messaggio dell'utente è in {language_name(language)}: se chiedi un chiarimento "
-        f"(clarification_question), scrivilo in {language_name(language)}."
+        f"L'ultimo messaggio dell'utente è in {language_name(language)}. L'utente legge standalone_query, i testi "
+        f"di parts (part) e clarification_question: scrivili in {language_name(language)}, anche se queste istruzioni, "
+        "le fonti o i messaggi precedenti sono in un'altra lingua; titoli e nomi propri restano invariati."
     )
 
 # Events of the Responses API stream that end the answer (anything else is progress or ignored).

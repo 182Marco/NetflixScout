@@ -6,9 +6,11 @@ import json
 import pytest
 
 import app as app_module
+import orchestrator
 from orchestrator import FALLBACK_NO_ANSWER, NO_ANSWER_TEXTS, LLMOrchestrator
 from presenters import OutputChannel, present, story_view
 from presenters import api_view, rag_view, wikipedia_view, youtube_view
+from presenters.rag_view import retrieval_view
 from presenters.terminal import blocks as terminal_blocks
 from presenters.terminal.texts import TEXTS
 from presenters.web import to_payload
@@ -289,3 +291,14 @@ def test_a_blocked_german_turn_over_http_is_the_fixed_german_text(monkeypatch) -
 def test_the_german_edition_is_a_known_host() -> None:
     assert api_url("de") == "https://de.wikipedia.org/w/api.php"
     assert page_url("de", "Das Boot") == "https://de.wikipedia.org/wiki/Das_Boot"
+
+
+def test_the_planner_writes_every_text_the_user_reads_in_the_turn_language():
+    rule = orchestrator._planner_language_rule("en")
+    assert all(name in rule for name in ("standalone_query", "parts", "clarification_question", "English"))
+
+
+@pytest.mark.parametrize(("language", "shown"), [("it", "Un viaggio nel tempo"), ("en", "A journey through time"), ("fr", "A journey through time")])
+def test_the_searched_sentence_is_shown_in_the_turn_language(language, shown):
+    step = TraceStep(kind="retrieval", title="", data={"embedded_text": "Un viaggio nel tempo", "embedded_text_en": "A journey through time"})
+    assert retrieval_view(step, language).embedded_text == shown

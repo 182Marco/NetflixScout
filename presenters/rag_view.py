@@ -135,7 +135,7 @@ def retrieval_view(step: TraceStep, language: str | None = None) -> RagStepView:
     return RagStepView(
         kind=step.kind,
         title=RETRIEVAL_TITLE[label_language(language)].format(n=len(chunks)),
-        embedded_text=step.data.get("embedded_text"),
+        embedded_text=(label_language(language) != "it" and step.data.get("embedded_text_en")) or step.data.get("embedded_text"),
         genres=list(signals.get("genres") or []),
         params=dict((step.data.get("retrieval_params") or {}).get("effective") or {}),
         overridden=list((step.data.get("retrieval_params") or {}).get("overridden") or []),

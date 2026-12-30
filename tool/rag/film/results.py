@@ -59,6 +59,8 @@ class RagResult(BaseModel):
     rerank_engine: str | None = None  # who ranked it: `llm` or `penalty_after_error`
     signals: QuerySignals | None = None
     embedded_text: str | None = None
+    # The same sentence in English: shown instead of `embedded_text` (Italian, like the corpus) when the turn is not in Italian.
+    embedded_text_en: str | None = None
     rerank_query: str | None = None
     references: dict[str, Any] = Field(default_factory=dict)  # films cited as "like X, not like Y": what was resolved
     films: list[dict[str, Any]] = Field(default_factory=list)  # what the answer needs per film (no URLs)

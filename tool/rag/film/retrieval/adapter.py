@@ -135,7 +135,7 @@ def run_film_index(*, config: dict, query: str, query_hint: str | None = None, r
         query=query,
         chunks=[chunk_of(f, f.score) for f in out.films], candidates=[chunk_of(f, f.score) for f in shown_pool],
         reranked=[chunk_of(f, float(len(ranked) - i)) for i, f in enumerate(ranked)], rerank_engine=out.engine,
-        signals=query_signals(signals), embedded_text=signals.positive_it,
+        signals=query_signals(signals), embedded_text=signals.positive_it, embedded_text_en=signals.positive_en,
         rerank_query=f"{signals.positive_en} | avoid: {'; '.join(signals.avoid_descriptions_en) or '-'}",
         references={"used": bool(refs), "steered": any(r["role"] == "like" for r in refs), "strategy": "centroid", "references": refs} if refs else {},
         films=[film_facts(f, i, with_imdb_id=bool(fi.get("expose_imdb_id"))) for i, f in enumerate(out.films, start=1)], notes=notes)

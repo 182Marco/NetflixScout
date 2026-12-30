@@ -100,6 +100,7 @@ class RagTool:
                         "standalone_query": query,
                         "planner_query": planner_query or None,
                         "embedded_text": result.embedded_text,
+                        "embedded_text_en": result.embedded_text_en,
                         "signals": result.signals.model_dump(mode="json") if result.signals else None,
                         "references": result.references or None,
                         "chunks": [c.model_dump(mode="json") for c in result.candidates],
