@@ -1,4 +1,4 @@
-"""Invariants of a request about a list shown earlier: titles are read one way and every work of the list is covered."""
+"""Invariants of a request about a list shown earlier: every work of the list is covered, and missing awards are read elsewhere without the planner."""
 from __future__ import annotations
 
 import json
@@ -9,8 +9,9 @@ import pytest
 from orchestrator import LLMOrchestrator
 from result_sets import check_scope_step, parse_scope, scope_items, scoped_works
 from tool.cinema_db.constants import COMPARE_MAX_TITLES, COMPARE_MIN_TITLES
-from tool.cinema_db.scoped import confine
-from turn import ResultItem, ResultSet, split_title
+from tool.cinema_db.scoped import AWARDS_PAGE_TOOL, awards_fallback, confine
+from tool.wikipedia.models import WikipediaToolInput
+from turn import RESULT_NEXT_STEPS, ResultItem, ResultSet, split_title
 
 SIZES = (1, 2, 3, 5, 7)
 QUALIFIERS = ("", " (film)", " (2001)", " (film 2001)", " (serie televisiva)")
@@ -84,6 +85,37 @@ def test_a_step_with_its_own_subject_or_without_an_equivalent_is_not_rewritten(a
     assert confine({"operation": "awards_ranking"}, [], can_compare=True) == []
 
 
+def _compare_body(n: int, won: int = 0) -> dict[str, Any]:
+    return {"status": "ok", "works": [{"requested": f"{name} (2001)", "awards_won": won} for name in _names(n)]}
+
+
+@pytest.mark.parametrize("n", SIZES)
+def test_missing_awards_are_read_for_every_work_that_has_none(n: int) -> None:
+    steps = awards_fallback({"operation": "compare"}, ASKS_AWARDS, _compare_body(n))
+
+    assert [s["arguments"]["topic"] for s in steps] == _names(n)
+    assert {s["tool"] for s in steps} == {AWARDS_PAGE_TOOL}
+    for step in steps:  # the arguments are valid for the tool that receives them
+        WikipediaToolInput.model_validate({**step["arguments"], "query": ASKS_AWARDS})
+
+
+def test_no_fallback_when_awards_are_there_or_were_not_asked() -> None:
+    assert awards_fallback({"operation": "compare"}, ASKS_AWARDS, _compare_body(3, won=2)) == []
+    assert awards_fallback({"operation": "compare"}, "Confronta i voti", _compare_body(3)) == []
+    assert awards_fallback({"operation": "awards", "title": "Opera"}, ASKS_AWARDS, {"status": "ambiguous"}) == []
+    assert awards_fallback({"operation": "compare"}, ASKS_AWARDS, {"status": "not_found", "works": []}) == []
+
+
+@pytest.mark.parametrize("status", ("empty", "not_found", "error"))
+def test_an_awards_step_with_nothing_or_failed_is_read_elsewhere(status: str) -> None:
+    [step] = awards_fallback({"operation": "awards", "title": "Opera (film)", "year": 2001}, "", {"status": status})
+    assert step["arguments"]["topic"] == "Opera" and step["arguments"]["year"] == 2001
+
+
+def test_a_refused_request_is_left_to_the_planner() -> None:
+    assert awards_fallback({"operation": "awards", "title": "Opera"}, ASKS_AWARDS, {"status": "error", "error": "invalid_request"}) == []
+
+
 class _Tool:
     description, input_schema = "test", {"type": "object"}
 
@@ -96,10 +128,15 @@ class _Tool:
 
 
 class _Cinema(_Tool):
-    """The real `confine`, over a tool that answers nothing."""
+    """The real `confine` and `awards_fallback`, over a database with no award at all."""
 
     def confine(self, arguments, works):
         return confine(arguments, works, can_compare=self.can_compare)
+
+    def run(self, *, query, params, conversation_history=None) -> dict:
+        result = super().run(query=query, params=params)
+        body = {"status": "ok", "works": [{"requested": t, "awards_won": 0} for t in params.get("titles") or []]} if params["operation"] == "compare" else {"status": "empty"}
+        return {**result, RESULT_NEXT_STEPS: awards_fallback(params, ASKS_AWARDS, body)}
 
 
 class _Response:
@@ -131,14 +168,15 @@ class _Client:
 
 @pytest.mark.parametrize("n", (2, 3, 5))
 @pytest.mark.parametrize("can_compare", (True, False))
-def test_a_ranking_of_a_list_runs_on_every_work_of_the_list(n: int, can_compare: bool) -> None:
+def test_a_ranking_of_a_list_without_recorded_awards_reaches_the_second_source_for_every_work(n: int, can_compare: bool) -> None:
     ran: list = []
     client = _Client()
     orchestrator = LLMOrchestrator(config={"orchestrator": {"fallback_tool": "cinema_sql", "final_instructions": "Rispondi."}},
-                                   tools=[_Cinema("cinema_sql", ran, can_compare)], client=client)
+                                   tools=[_Cinema("cinema_sql", ran, can_compare), _Tool(AWARDS_PAGE_TOOL, ran)], client=client)
     decision = orchestrator.run(query=ASKS_AWARDS, conversation_history=[], result_sets=_queue(n))
 
+    cinema = [p for name, p in ran if name == "cinema_sql"]
     assert "blocked_by_scope" not in decision["planning"]["fallbacks"]
-    assert len(ran) == (1 if can_compare else n)
-    assert _covered([p for _, p in ran]) == sorted(_names(n))
+    assert len(cinema) == (1 if can_compare else n)
+    assert sorted(p["topic"] for name, p in ran if name == AWARDS_PAGE_TOOL) == sorted(_names(n))
     assert client.planned == 1  # no step after the first one needed the planner

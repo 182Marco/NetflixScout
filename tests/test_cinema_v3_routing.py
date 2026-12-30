@@ -42,7 +42,11 @@ def test_each_scenario_chooses_the_tool_with_at_most_one_targeted_external_step(
     subject = body.get("subject") or {}
     assert subject.get("identity_level") == level
     follow_up = result.get("follow_up")
-    assert (follow_up["available"] and fallback in follow_up["summary"]) if fallback else follow_up is None
+    decided = [s["tool"] for s in result.get("next_steps") or []]  # awards the database lacks: the step is written by the tool, not suggested
+    if decided:
+        assert decided == [fallback] and follow_up is None
+    else:
+        assert (follow_up["available"] and fallback in follow_up["summary"]) if fallback else follow_up is None
     if query != "q":  # the orchestrator test always asks "domanda": the follow-up depends on the wording, covered by the direct call above
         return
     # through the orchestrator: the planner closes after the first step, or takes exactly the ONE fallback the result named

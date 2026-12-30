@@ -136,7 +136,7 @@ def test_the_planner_schema_is_compact_and_the_description_lists_the_real_views(
     summary = views_summary()
     for view in ("v_work(", "v_person(", "v_credit(", "v_award_result(", "v_work_relation(", "v_franchise("):
         assert view in summary
-    assert set(FALLBACKS) == set(schema["properties"]["operation"]["enum"])
+    assert set(FALLBACKS) == set(schema["properties"]["operation"]["enum"]) | {"awards_ranking", "compare"}  # every operation has a fallback, the flagged ones too
 
 
 def test_the_tool_satisfies_the_protocol_and_the_config_has_no_surprises():

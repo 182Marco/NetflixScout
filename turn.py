@@ -149,6 +149,9 @@ class ResultSet(BaseModel):
     removed: list[ResultItem] = Field(default_factory=list)   # works the user replaced out of this list (chained across replacements): never shown again as results or cards
 
 
+# A step a tool wrote for the orchestrator to run next, without asking the planner: `[{"tool": name, "arguments": {...}}]` in `result[RESULT_NEXT_STEPS]`.
+RESULT_NEXT_STEPS = "next_steps"
+
 _YEAR = r"(?:18|19|20)\d{2}"
 # A trailing disambiguator: a year, or a parenthesis that names the medium («(film)», «(film 1995)», «(TV series)»). Any other parenthesis is part of the title.
 _DISAMBIGUATOR = re.compile(

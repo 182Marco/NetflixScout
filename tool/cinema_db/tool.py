@@ -14,6 +14,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from turn import (
+    RESULT_NEXT_STEPS,
     OUTCOME_EMPTY,
     OUTCOME_ERROR,
     OUTCOME_OK,
@@ -34,7 +35,7 @@ from .models import CinemaSqlInput, describe_validation_errors
 from .operations import ERROR, OPERATIONS, OpResult
 from .policy import Policy
 from .reliability import assess, follow_up_summary, offer
-from .scoped import confine
+from .scoped import awards_fallback, confine
 from .session import Session, TurnBudgets
 from .trace import build_trace
 from .versions import has_movielens, has_original_language, policy_for_version, schema_of_policy, schema_version_of
@@ -56,6 +57,7 @@ FALLBACKS = {
     "filmography": "tmdb_search", "collaborations": "tmdb_search", "awards": "wikipedia_search", "series": "tvmaze_search",
     "companies": "tmdb_search", "franchise": "wikidata_search", "relations": "wikidata_search", "sql": "tmdb_search",
     "ratings": "omdb_search", "movielens": "tmdb_search", "provenance": "wikipedia_search",
+    "compare": "wikipedia_search", "awards_ranking": "wikipedia_search",  # awards: never TMDb, it has none
 }
 
 FINAL_INSTRUCTIONS = (
@@ -234,7 +236,7 @@ def _failure(query: str, error: str, *, operation: str | None = None, calls: lis
         "metadata": {"cinema_db": {"status": "error", "error": error, **details}},
         "trace": build_trace(operation=operation or "unknown", status="error", reason=error, calls=calls or [], subject=None, rows=None),
     }
-    if error in {"db_missing", "policy_mismatch"}:  # the local tool cannot work at all: an online tool can still answer
+    if error in {"db_missing", "policy_mismatch"} or (operation in {"compare", "awards", "awards_ranking"} and error != "invalid_request"):  # the local step cannot answer: an online tool can still do it
         result[RESULT_FOLLOW_UP] = {"available": True, "reasons": [error], "summary": _summary(operation or "unknown", "error", error)}
     elif error == "failure_limit":  # the planner stops trying free SQL: the limit is declared, at most one external step
         result[RESULT_FOLLOW_UP] = {"available": True, "reasons": [error], "summary": "cinema_sql stopped after repeated failures: this question (an intersection across large views) does not fit the local schema within the time limits. "
@@ -296,6 +298,14 @@ class CinemaSqlTool:
         params: dict[str, Any] | None = None,
         conversation_history: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
+        result = self._execute(query=query, params=params)
+        body = result["metadata"]["cinema_db"]
+        if steps := awards_fallback(params or {}, query or str((params or {}).get("query") or ""), body):
+            result[RESULT_NEXT_STEPS] = steps
+            result.pop(RESULT_FOLLOW_UP, None)  # the step is already decided: the planner is not asked for it
+        return result
+
+    def _execute(self, *, query: str, params: dict[str, Any] | None) -> dict[str, Any]:
         arguments = dict(params or {})
         arguments.pop(TOOL_PARAM_TURN_LANGUAGE, None)  # ids and names do not depend on the language of the turn
         turn_id = arguments.pop(TOOL_PARAM_TURN_ID, None)

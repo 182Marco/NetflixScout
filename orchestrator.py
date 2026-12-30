@@ -18,6 +18,7 @@ from turn import (
     OUTCOME_EMPTY,
     OUTCOME_OK,
     RESULT_FOLLOW_UP,
+    RESULT_NEXT_STEPS,
     STAGE_ANSWERING,
     STEP_PLANNING,
     STEP_QUERY_REWRITE,
@@ -1145,7 +1146,7 @@ class LLMOrchestrator:
         current: _Plan | None = plan
         planner_output: dict[str, Any] | None = None
         blocked_steps = 0
-        queued: list[_Plan] = []  # steps written by the code or by a tool (`confine`), run before the planner is asked again
+        queued: list[_Plan] = []  # steps written by the code or by a tool (`confine`, `next_steps`), run before the planner is asked again
         while current is not None:
             key = f"{current.tool}:{json.dumps(current.arguments, sort_keys=True, default=str)}"
             if key in seen:
@@ -1260,6 +1261,9 @@ class LLMOrchestrator:
             if self._required_tool_names():
                 stop_reason = "required_tools"
                 break
+            queued += [replace(current, tool=s["tool"], arguments=s["arguments"]) for s in tool_result.get(RESULT_NEXT_STEPS) or []
+                       if s["tool"] in self._allowed_tool_names()]
+            queued = [p for p in queued if f"{p.tool}:{json.dumps(p.arguments, sort_keys=True, default=str)}" not in seen]
             if queued:
                 if len(calls) >= limit or limits.exceeded():
                     stop_reason = "max_tool_calls" if len(calls) >= limit else limits.exceeded()
