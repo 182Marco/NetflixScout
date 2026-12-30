@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .constants import MAX_LIMIT, MAX_TEXT_CHARS, ML_GENRES, ML_MODES, RANKING_MAX_LIMIT, ROLES, UNVERIFIED_LANGUAGE_CODES
+from .constants import COMPARE_MAX_TITLES, COMPARE_MIN_TITLES, MAX_LIMIT, MAX_TEXT_CHARS, ML_GENRES, ML_MODES, RANKING_MAX_LIMIT, ROLES, UNVERIFIED_LANGUAGE_CODES
 
 IMDB_TITLE = re.compile(r"^tt\d{7,9}$")
 WIKIDATA_ID = re.compile(r"^Q[1-9]\d{0,11}$")
@@ -110,7 +110,7 @@ class CinemaSqlInput(BaseModel):
     original_language: str | None = Field(default=None, description="ISO 639-1 original (not spoken) language: de, it. Awards, filmography, ratings.")
     min_awards: int | None = Field(default=None, ge=1, le=1000, description="awards_ranking: minimum awards won.")
     exclude_person: str | None = Field(default=None, max_length=MAX_TEXT_CHARS, description="awards_ranking: drop the works this person is credited in («not X»). «With X» = `person`.")
-    titles: list[str] | None = Field(default=None, min_length=2, max_length=5, description="compare: 2-5 titles, 'Title (year)', awards and ratings side by side.")
+    titles: list[str] | None = Field(default=None, min_length=COMPARE_MIN_TITLES, max_length=COMPARE_MAX_TITLES, description="compare: 2-5 titles, 'Title (year)', awards and ratings side by side.")
     rating: str | None = Field(default=None, description="ratings without a work: IMDb 0-10 threshold, e.g. '>8', '>=7,<9'.")
     limit: int | None = Field(default=None, ge=1, le=MAX_LIMIT, description="Rows (default 25).")
     sql: str | None = Field(default=None, max_length=2000, description="sql only: ONE SELECT with ? and a LIMIT.")

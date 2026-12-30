@@ -413,6 +413,11 @@ def check_scope_step(scope: Scope, allowed: ScopeItems, tool: str, arguments: di
     return True, ""
 
 
+def scoped_works(allowed: ScopeItems) -> list[dict[str, Any]]:
+    """The allowed items as a tool's `confine` receives them: bare title, year and the local work id when the list carries it."""
+    return [{"title": split_title(it.title)[0], "year": it.year, "work_id": it.work_id} for it in allowed.items]
+
+
 def scope_block(scope: Scope, allowed: ScopeItems, source: ResultSet | None) -> str:
     """Text for the final answer under strict_subset: the only items that may be presented, what the local filter did, and the rule on missing data. Italian
     like the other rules of the final prompt."""

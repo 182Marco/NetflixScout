@@ -4,14 +4,14 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable, Mapping, Protocol, Sequence, runtime_checkable
 
 from openai import OpenAI
 
 from answer_stream import AnswerFieldStream
 from clock import clock_rule
-from result_sets import BLOCKED_BY_SCOPE, REPLACE, replace_block, replace_k, replace_constraints, exclude_payload, shown_block, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
+from result_sets import BLOCKED_BY_SCOPE, REPLACE, replace_block, replace_k, replace_constraints, exclude_payload, shown_block, RESTRICTABLE_TOOLS, SEED_EXPANSION, STRICT_SUBSET, Scope, ScopeItems, check_scope_step, scoped_works, parse_scope, restrict_payload, scope_block, scope_items, seed_block, seed_items, seed_payload, sets_block
 
 from wikipedia_identity import WIKIPEDIA_TOOL, with_known_identity
 from turn import (
@@ -1145,6 +1145,7 @@ class LLMOrchestrator:
         current: _Plan | None = plan
         planner_output: dict[str, Any] | None = None
         blocked_steps = 0
+        queued: list[_Plan] = []  # steps written by the code or by a tool (`confine`), run before the planner is asked again
         while current is not None:
             key = f"{current.tool}:{json.dumps(current.arguments, sort_keys=True, default=str)}"
             if key in seen:
@@ -1153,6 +1154,13 @@ class LLMOrchestrator:
             seen.add(key)
             if allowed is not None:
                 ok, why = check_scope_step(scope, allowed, current.tool, current.arguments)
+                confine = getattr(self.tools.get(current.tool), "confine", None)
+                if not ok and confine:
+                    # The tool knows how to ask the same thing about the items of the list only: run that instead of giving up.
+                    steps = [replace(current, arguments=args) for args in confine(current.arguments, scoped_works(allowed))]
+                    if steps:
+                        (current, *queued), ok = steps, True
+                        seen.add(f"{current.tool}:{json.dumps(current.arguments, sort_keys=True, default=str)}")
                 if not ok:
                     # Under strict_subset a discovery step (or one about a work outside the list) never runs. With a local filter the list itself already answers;
                     # without one the planner gets one or two more tries at a per-entity step, then the turn answers from the list.
@@ -1252,6 +1260,12 @@ class LLMOrchestrator:
             if self._required_tool_names():
                 stop_reason = "required_tools"
                 break
+            if queued:
+                if len(calls) >= limit or limits.exceeded():
+                    stop_reason = "max_tool_calls" if len(calls) >= limit else limits.exceeded()
+                    break
+                current = queued.pop(0)
+                continue
             if not (current.more_steps or _pending_parts(parts, calls) or _follow_up(tool_result)):
                 stop_reason = "complete"
                 break
@@ -1277,6 +1291,7 @@ class LLMOrchestrator:
             fallbacks.append(FALLBACK_NEXT_STEP)
         pending = _pending_parts(parts, calls)
         unexecuted = [f"{p['part']} (tool previsto: {p['tool']}, motivo: {stop_reason})" for p in pending]
+        unexecuted += [f"{p.tool} {json.dumps(p.arguments, ensure_ascii=False)} (motivo: {stop_reason})" for p in queued]
         results = [{"tool_name": call.tool, **call.result} for call in calls]
         # Before the answer, so the lines about what was not searched come before the text. Only
         # the failure of the answer itself is known later (second, minimal step below).

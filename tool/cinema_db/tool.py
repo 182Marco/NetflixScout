@@ -34,6 +34,7 @@ from .models import CinemaSqlInput, describe_validation_errors
 from .operations import ERROR, OPERATIONS, OpResult
 from .policy import Policy
 from .reliability import assess, follow_up_summary, offer
+from .scoped import confine
 from .session import Session, TurnBudgets
 from .trace import build_trace
 from .versions import has_movielens, has_original_language, policy_for_version, schema_of_policy, schema_version_of
@@ -273,6 +274,15 @@ class CinemaSqlTool:
             self.input_schema = planner_schema(original_language=self.original_language)
         if not self.description:
             self.description = description_for(self.policy)
+
+    @property
+    def supports_compare(self) -> bool:
+        """Read from the contract the planner is given: the schema of a tool without `compare` does not list it."""
+        return "compare" in self.input_schema["properties"]["operation"]["enum"]
+
+    def confine(self, arguments: dict[str, Any], works: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Optional tool contract used by the orchestrator: the same step asked only about `works` (see `scoped.confine`)."""
+        return confine(arguments, works, can_compare=self.supports_compare)
 
     @property
     def db_path(self) -> Path:

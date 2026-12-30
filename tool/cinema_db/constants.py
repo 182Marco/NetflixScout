@@ -22,6 +22,7 @@ CANDIDATE_FETCH = 12      # rows read to find them (names repeat: the same entit
 DEFAULT_LIMIT = 25
 RANKING_DEFAULT_LIMIT = 10  # awards_ranking: rows when the planner gives none
 RANKING_MAX_LIMIT = 20      # awards_ranking: never more, whatever `limit` says
+COMPARE_MIN_TITLES, COMPARE_MAX_TITLES = 2, 5  # `compare`: how many works side by side
 MAX_LIMIT = 50            # the SQL guard never returns more
 TURNS_REMEMBERED = 16     # turn budgets kept in memory
 MAX_TEXT_CHARS = 200
